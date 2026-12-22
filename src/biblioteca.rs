@@ -1,5 +1,3 @@
-//! Tus fondos del Workshop.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -88,7 +86,6 @@ fn dentro(carpeta: &Path, nombre: &str) -> Option<PathBuf> {
 }
 
 /// Lo que lee el carrusel: id, miniatura y título, separados por tabulador.
-/// Solo lo que Skene sabe poner.
 pub fn catalogo(fondos: &[Fondo]) -> String {
     fondos
         .iter()
@@ -97,7 +94,6 @@ pub fn catalogo(fondos: &[Fondo]) -> String {
         .collect()
 }
 
-/// Busca por id exacto o porque el título tenga todas las palabras.
 pub fn buscar<'a>(fondos: &'a [Fondo], consulta: &str) -> Vec<&'a Fondo> {
     if let Some(f) = fondos.iter().find(|f| f.id == consulta) {
         return vec![f];

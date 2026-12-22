@@ -1,7 +1,4 @@
-// El enganche con Wallpapi (Super+Shift+W): mezcla tus imágenes con los fondos
-// animados y deja escribir para filtrar.
-//
-// No toca sus archivos: cambia métodos en su objeto vivo y los devuelve al
+// No toca los archivos de Wallpapi: cambia métodos en su objeto vivo y los devuelve al
 // apagarse. Si una versión nueva ya no los tiene, no se engancha y Wallpapi
 // sigue como siempre.
 
@@ -16,7 +13,6 @@ const METODOS = ['_openOverlay', '_closeOverlay', '_rescan', '_buildSlice', '_se
     '_onKeyPress', '_showMessage'];
 const MAPAS = ['_sliceImgs', '_sliceLabels', '_sliceDims', '_pixbufs'];
 
-// Sin tildes ni mayúsculas: «pokemon» encuentra «Pokémon».
 const llano = t => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const nombre = ruta => ruta.split('/').pop();
 
@@ -24,7 +20,7 @@ export class Carrusel {
     constructor(skene) {
         this._skene = skene;
         this._w = null;
-        this._actual = '';         // id del animado puesto, si hay
+        this._actual = '';
         this._escenas = new Map(); // miniatura → {id, titulo}
         this._limpiar();
         this._senal = Main.extensionManager.connect('extension-state-changed',
@@ -40,7 +36,7 @@ export class Carrusel {
     _limpiar() {
         this._consulta = '';
         this._imagenes = [];
-        this._vistas = new Map(); // ruta → imagen ya leída, mientras esté abierto
+        this._vistas = new Map();
         this._letrero = null;
         this._buscador = null;
     }
@@ -142,7 +138,6 @@ export class Carrusel {
         return this._w?._items[this._w._focusIndex];
     }
 
-    // La imagen de GNOME que había al abrir el carrusel.
     _fija() {
         const o = this._w._originalWallpaper;
         const oscuro = St.Settings.get().color_scheme === St.SystemColorScheme.PREFER_DARK;
@@ -153,8 +148,6 @@ export class Carrusel {
     _titulo(ruta) {
         return this._escenas.get(ruta)?.titulo || nombre(ruta);
     }
-
-    // ------------------------------------------------------------- lo que se ve
 
     _pintar(foco) {
         const w = this._w;
@@ -225,7 +218,6 @@ export class Carrusel {
                 return l;
             };
             this._buscador = nuevo('skene-buscador', 64);
-            // Bajo la tarjeta central; en los otros temas, al pie.
             const alto = w._overlay.height;
             this._letrero = nuevo('skene-letrero',
                 w._theme?.kind === 'carousel' ? Math.min(alto / 2 + 290, alto - 76) : alto - 76);
@@ -237,8 +229,6 @@ export class Carrusel {
             ? `${this._consulta}  ·  ${n}`
             : `${n} fondos  ·  escribe para buscar`;
     }
-
-    // ------------------------------------------------------------ lo que haces
 
     _tecla(evento) {
         const w = this._w;

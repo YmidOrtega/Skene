@@ -11,7 +11,6 @@ fn punto(linea: &str) -> Option<(i16, i16)> {
     Some((x.parse().ok()?, y.parse().ok()?))
 }
 
-/// Sigue los puntos («x y» por renglón) hasta que la extensión cuelgue.
 pub fn seguir(lineas: impl BufRead) {
     let Ok((x, pantalla)) = x11rb::connect(None) else {
         eprintln!("skene: sin X no hay ratón en las escenas");

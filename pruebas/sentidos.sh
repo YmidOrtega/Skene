@@ -1,4 +1,3 @@
-# Oído y ratón: con parlantes, micrófono y cursor de mentira.
 listo() { for _ in $(seq 100); do ver '!!skene?._ventana' | grep -q true && break; sleep 0.1; done; }
 foto() { ver "foto('$DIR/$1.png')" >/dev/null; }
 cables() { pw-link -l | awk '/^[^ ]/{n=$1} /\|/{print n $1 $2}' | grep -vE '^(parlantes|microfono)' | sort | sed -n '/FL/p' | xargs; }

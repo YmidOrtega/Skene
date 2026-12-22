@@ -1,4 +1,3 @@
-# Wallpapi con los animados dentro, manejado con un teclado virtual.
 # Antes: copiar wallpapi@shalnark a <carpeta>/datos/gnome-shell/extensions,
 # EXTRA=", 'wallpapi@shalnark'" y su `folder` en AJUSTES.
 W='Main.extensionManager.lookup("wallpapi@shalnark").stateObj'

@@ -1,17 +1,12 @@
-//! Dónde está cada cosa: lo de Steam, que solo se lee, y lo propio.
-
 use std::{env, fs, path::PathBuf};
 
 pub const APP: &str = "431960";
 
 pub struct Rutas {
-    /// La raíz de Steam (la del snap o la clásica).
     pub steam: PathBuf,
     pub proton: PathBuf,
-    /// Wallpaper Engine tal como lo instala Steam.
     pub original: PathBuf,
     pub taller: PathBuf,
-    /// Lo de Skene: el prefijo de Wine, el espejo del motor y su casa.
     pub propia: PathBuf,
     pub estado: PathBuf,
 }
@@ -72,7 +67,6 @@ impl Rutas {
         Some(id.trim().to_owned()).filter(|s| !s.is_empty())
     }
 
-    /// Suena salvo que hayas dicho que no.
     pub fn suena(&self) -> bool {
         !self.estado.join("mudo").exists()
     }

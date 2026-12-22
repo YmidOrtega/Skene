@@ -1,4 +1,3 @@
-# Un video de punta a punta: vueltas, pausa sin prisa al volver, y cambio a escena.
 # El nuestro entre todos los gjs de GNOME: el que lleva el nombre de la ventana.
 video() { for p in $(pgrep -x gjs); do tr '\0' '\n' < /proc/$p/cmdline | grep -qx skene-fondo && echo $p; done | tail -1; }
 # Compara el centro, lejos del reloj: que diga «a la vista» no prueba que se mueva.

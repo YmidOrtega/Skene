@@ -1,4 +1,3 @@
-# El recorrido entero, con el motor de verdad.
 echo "pantalla X: $DISPLAY"
 ver 'Main.overview.hide()' >/dev/null
 "$SKENE" servicio 2>"$DIR/serv.log" & S=$!
