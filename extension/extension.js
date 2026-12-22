@@ -97,6 +97,7 @@ export default class Skene extends Extension {
         }
         // Rehace los fondos que ya existían, ahora con sitio para la copia.
         Main.layoutManager._updateBackgrounds();
+        this._vestir(global.stage);
         this._carrusel = new Carrusel(this);
         this._raton = new Raton((x, y) => this._libre(x, y));
         // `gnome-extensions info` solo dice ACTIVE cuando enable() termina.
@@ -298,6 +299,17 @@ export default class Skene extends Extension {
         });
     }
 
+    // Otras extensiones (Blur my Shell en Actividades y el dock) tienen sus
+    // propios fondos, a veces de antes de que Skene llegara.
+    _vestir(actor) {
+        if (actor instanceof Meta.BackgroundActor) {
+            if (!actor.get_children().some(a => this._copias.has(a)))
+                this._colgar(actor);
+            return;
+        }
+        actor.get_children().forEach(a => this._vestir(a));
+    }
+
     _colgar(fondo) {
         const copia = new Clutter.Clone({opacity: 0, reactive: false});
         copia.connect('destroy', () => this._copias.delete(copia));
@@ -344,6 +356,8 @@ export default class Skene extends Extension {
                 this._antes = llenos;
                 global.display.emit('in-fullscreen-changed');
             }
+            if (!this._ventana)
+                global.get_window_actors().some(a => this._adoptar(a.meta_window));
             if (!this._ventana)
                 return;
             const visto = this._seVe();
