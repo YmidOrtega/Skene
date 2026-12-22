@@ -18,6 +18,9 @@ In Greek theatre, the *skené* stood behind the actors: it was where the scenery
 - **It plays and dances, but cannot hear you.** It has its own audio door: it hears what your speakers play, and
   if it asks for the microphone it gets that same sound.
 - **It follows the mouse** while you cross the desktop.
+- **It changes behind your back.** Set a timer and the next wallpaper waits until a window covers the desktop: you
+  come back to a new one and never see the switch. If you keep looking, it gives you five more minutes. It never
+  spends one you have not seen, nor interrupts a full screen.
 
 ## Measured, not claimed
 
@@ -37,12 +40,25 @@ to memory and back made 4K cost up to 80%.
 
 ## Use it
 
-`Super+Shift+W`, with the [Wallpapi](https://github.com/SSHounaks/wallpapi) extension, brings your pictures,
-scenes and videos together. Type to filter, Enter to set. From the terminal (commands are in Spanish):
+Press `Super+Shift+W` to open the carousel. Browse with the arrow keys, the mouse wheel or a click on a side
+card. Press Enter or click the center card to set the wallpaper. Escape closes the picker.
+
+Iris, the eye above the carousel, goes into orbit when the selection changes; drag and release it to launch it by
+hand. **Click it, or the word under it, for the options** (or press F2): change on a timer, sound, pause, another at
+random. The speaker beside it silences the wallpaper at once, and so does the M key.
+
+Your own pictures share the row with the animated ones. The pictures folder, the shortcut and the words that filter
+the timer are one step further, in the Extensions app. With animations turned off or power saver on, wallpapers and
+Iris hold still.
+
+From the terminal (commands are in Spanish):
 
 ```sh
 skene lista shinobu        # list your wallpapers
 skene pon frieren          # set one, by title or number
+skene otro                 # surprise me
+skene rota 2h pjsk         # a new one every 2 hours, only among those that say "pjsk"
+skene rota no              # stop changing
 skene pausa | sigue        # pause, resume
 skene quita | estado       # remove, status
 skene sonido si | no       # its own sound; your music moves it either way
@@ -50,12 +66,18 @@ skene sonido si | no       # its own sound; your music moves it either way
 
 ## Install
 
-You need GNOME 50, `bwrap`, Rust and, on Steam, Wallpaper Engine (your own copy) and Proton Experimental.
-
 ```sh
-./scripts/instalar.sh      # then log out and back in, the first time
+git clone https://github.com/YmidOrtega/Skene && cd Skene
+./scripts/instalar.sh            # then log out and back in
 ./scripts/instalar.sh --quitar   # uninstall
 ```
+
+It works on GNOME 45 to 51. The installer looks for what is missing and asks `apt`, `dnf`, `pacman` or `zypper`
+only for that. If you have no Rust, it brings one to compile and deletes it when done. Tried from scratch on
+Ubuntu 24.04, Fedora 43 and Arch.
+
+Two things only you can add, on Steam: Wallpaper Engine (your own copy) and Proton Experimental. Without them you
+still have the carousel for your pictures.
 
 ## What it does not do
 
@@ -75,9 +97,15 @@ settings and fake speakers and microphone, and runs the real engine in it:
 |---|---|
 | `fondo.sh` | A scene, end to end |
 | `video.sh` | Videos that move, stop and come back |
-| `carrusel.sh` | The carousel, with a virtual keyboard (needs a copy of Wallpapi) |
+| `carrusel.sh` | The carousel, with a virtual keyboard |
+| `iris.sh` | Opening, changing selection, pointer gestures and reduced motion |
+| `opciones.sh` | Every option in Iris, with mouse and keyboard, measuring the silence |
 | `sentidos.sh` | Sound, music and mouse (needs a `ritmo.wav` with noise) |
 | `mosaico.sh` | Freezing under tiled windows |
+| `telon.sh` | Your GNOME picture never showing through |
+| `rota.sh` | The timer, behind your back (needs `--features prisa`) |
+| `versiones.sh` | The essentials, on any GNOME from 45 to 51 |
+| `fantasma.sh` | Switching in a hurry, leaving no engine behind |
 | `terco.sh` | Reopening the engine when its window never arrives |
 
 They name specific Workshop wallpapers by number: change them for ones you have.
