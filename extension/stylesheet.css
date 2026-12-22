@@ -1,7 +1,9 @@
-.skene-buscador {
-  font-size: 12pt;
-  color: rgba(255, 255, 255, 0.6);
-  text-align: center;
+.skene-velo {
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+.skene-tarjeta {
+  background-color: #17171d;
 }
 
 .skene-letrero {
@@ -17,4 +19,74 @@
   border-radius: 99px;
   color: #ffffff;
   background-color: rgba(9, 9, 14, 0.7);
+}
+
+.skene-universo {
+  background-color: #090711;
+}
+
+.skene-nombre {
+  font-size: 11pt;
+  font-weight: bold;
+  color: #ffabb9;
+}
+
+.skene-boton {
+  color: #fff3eb;
+  background-color: rgba(255, 208, 214, .09);
+  border: 1px solid rgba(255, 198, 199, .24);
+  padding: 9px 18px;
+  border-radius: 24px;
+  font-weight: bold;
+}
+
+.skene-boton:hover {
+  background-color: rgba(215, 62, 104, .42);
+}
+
+.skene-boton:checked {
+  color: #ffffff;
+  background-color: #b5305a;
+  border-color: #ffabb9;
+}
+
+.skene-boton:focus {
+  border-color: #ffffff;
+}
+
+.skene-asa {
+  color: rgba(255, 243, 235, .78);
+  background-color: rgba(9, 7, 17, .45);
+  padding: 5px 12px;
+  border-radius: 16px;
+  font-size: 10pt;
+}
+
+.skene-asa:hover, .skene-asa:focus {
+  color: #ffffff;
+  background-color: rgba(181, 48, 90, .8);
+}
+
+.skene-icono {
+  icon-size: 15px;
+}
+
+.skene-titulo {
+  font-size: 12pt;
+  font-weight: bold;
+  color: #ffffff;
+}
+
+.skene-fila {
+  padding-bottom: 10px;
+}
+
+.skene-aviso {
+  font-size: 11pt;
+  color: #ffc27a;
+}
+
+.skene-indice {
+  color: #c6b2be;
+  font-size: 11pt;
 }

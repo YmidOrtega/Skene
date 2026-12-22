@@ -1,405 +1,440 @@
-// No toca los archivos de Wallpapi: cambia métodos en su objeto vivo y los devuelve al
-// apagarse. Si una versión nueva ya no los tiene, no se engancha y Wallpapi
-// sigue como siempre.
+// Tus imágenes, escenas y videos en una sola fila. Todo el movimiento sale de un
+// número, `_pos`, que persigue al elegido; las tarjetas las recorta la gráfica.
 
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {miniatura} from './miniatura.js';
+import {Iris} from './iris.js';
+import {Laboratorio} from './miniatura.js';
+import {Opciones} from './opciones.js';
+import {pedir} from './servicio.js';
+import {Recorte, negado, pintarBytes} from './versiones.js';
 
-const UUID = 'wallpapi@shalnark';
-const METODOS = ['_openOverlay', '_closeOverlay', '_rescan', '_buildSlice', '_setFocus',
-    '_schedulePreview', '_cancelPreview', '_stopLoading', '_loadThumbnail', '_activate',
-    '_onKeyPress', '_showMessage', '_applyCarouselVisual', '_resliceVisual', '_cropTo',
-    '_borderFor'];
-// Las medidas de Wallpapi: así comparten miniaturas guardadas y forma.
-const [ANCHO, ALTO, MARGEN, SESGO] = [1240, 980, 6, 0.12];
-const ALTO_TARJETA = 560;
-const [CHICA, GRANDE] = [[110, 340], [310, 490]];
-const MAPAS = ['_sliceImgs', '_sliceLabels', '_sliceDims', '_pixbufs'];
+export const ATAJO = '<Super><Shift>w';
 
-const llano = t => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-const nombre = ruta => ruta.split('/').pop();
+// Medidas para una pantalla de 1080; en las demás se escalan.
+const [CHICA, GRANDE] = [{ancho: 110, alto: 340}, {ancho: 310, alto: 490}];
+const SEPARA = 12;
+const SESGO = 0.12;
+const LARGO = Math.ceil(GRANDE.ancho + SESGO * GRANDE.alto);
+const ALCANCE = 5;
+const PRISA_MS = 55;
+const PREVIA_MS = 180;
+
+// Múltiplo de cuatro: así las filas no llevan relleno.
+const cuatro = n => 4 * Math.ceil(n / 4);
+const entre = (a, b, t) => a + (b - a) * t;
+
+const Corte = GObject.registerClass({GTypeName: 'SkeneCorte'},
+class Corte extends Recorte {
+    receta() {
+        return [
+            'uniform vec2 tam; uniform float ancho; uniform float foco; uniform float grano;',
+            `vec2 p = (cogl_tex_coord_in[0].xy - 0.5) * tam;
+             float lado = ancho * 0.5 - abs(p.x - ${SESGO} * p.y);
+             float borde = min(lado, tam.y * 0.5 - abs(p.y));
+             float dentro = smoothstep(0.0, grano, lado);
+             float linea = (1.0 - smoothstep(2.0, 2.0 + grano, borde)) * mix(0.25, 1.0, foco);
+             vec3 luz = cogl_color_out.rgb * mix(0.55, 1.0, foco);
+             cogl_color_out = vec4(mix(luz, vec3(1.0), linea), 1.0) * dentro
+                 * cogl_color_in.a;`,
+        ];
+    }
+});
 
 export class Carrusel {
     constructor(skene) {
         this._skene = skene;
-        this._w = null;
-        this._actual = '';
-        this._escenas = new Map(); // miniatura → {id, titulo}
-        this._limpiar();
-        this._senal = Main.extensionManager.connect('extension-state-changed',
-            (_m, e) => e.uuid === UUID && this._enganchar());
-        this._enganchar();
+        this._interfaz = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        this._oido = global.display.connect('accelerator-activated', (_d, accion) => {
+            if (accion === this._accion)
+                this.alternar();
+        });
     }
 
     destroy() {
-        this._fin = true;
-        this._limpiar();
-        Main.extensionManager.disconnect(this._senal);
-        this._soltar();
+        this.cerrar();
+        this.atajo(null);
+        global.display.disconnect(this._oido);
     }
 
-    _limpiar() {
-        if (this._ocio)
-            GLib.source_remove(this._ocio);
-        this._ocio = 0;
-        this._consulta = '';
-        this._imagenes = [];
-        this._vistas = new Map();
-        this._laminas = new Map();
-        this._puestas = new WeakMap();
-        this._pedidas = new Set();
-        this._letrero = null;
-        this._buscador = null;
+    atajo(teclas) {
+        if (teclas === this._teclas && this._accion)
+            return;
+        if (this._accion)
+            global.display.ungrab_accelerator(this._accion);
+        this._teclas = teclas;
+        this._accion = teclas
+            ? global.display.grab_accelerator(teclas, Meta.KeyBindingFlags.NONE) : 0;
+        if (this._accion) {
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(this._accion),
+                Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW);
+        } else if (teclas) {
+            console.warn(`skene: el atajo ${teclas} no se puede usar o ya es de otra cosa`);
+        }
     }
 
-    async _enganchar() {
-        const w = Main.extensionManager.lookup(UUID)?.stateObj;
-        if (!w || w === this._w)
-            return;
-        this._soltar();
-        const lib = await import(w.dir.get_child('lib.js').get_uri()).catch(() => ({}));
-        if (this._fin || this._w || w !== Main.extensionManager.lookup(UUID)?.stateObj)
-            return;
-        this._lib = lib;
-        const falta = [...METODOS.filter(m => typeof w[m] !== 'function'),
-            ...['thumbnailCachePath', 'shearPixbuf'].filter(f => typeof lib[f] !== 'function')];
-        if (falta.length) {
-            console.warn(`skene: Wallpapi cambió (falta ${falta}); sigue sin los animados`);
+    alternar() {
+        if (this._capa)
+            this.cerrar();
+        else
+            this.abrir().catch(e => console.error('skene: carrusel', e));
+    }
+
+    async abrir() {
+        const m = Main.layoutManager.currentMonitor ?? Main.layoutManager.primaryMonitor;
+        this._k = Math.min(m.height / 1080, m.width / 1200);
+        const capa = new St.Widget({
+            style_class: 'skene-carrusel', reactive: true, can_focus: true, opacity: 0,
+            x: m.x, y: m.y, width: m.width, height: m.height,
+            accessible_name: 'Elegir fondo',
+        });
+        this._capa = capa;
+        this._laboratorio = new Laboratorio();
+        this._items = [];
+        this._tarjetas = new Map();
+        this._indice = this._pos = 0;
+
+        this._previa = new Clutter.Actor({
+            opacity: 0, width: m.width, height: m.height});
+        const velo = new St.Widget({style_class: 'skene-velo', width: m.width, height: m.height});
+        this._fila = new Clutter.Actor({x: m.width / 2, y: m.height / 2});
+        [this._previa, velo, this._fila].forEach(a => capa.add_child(a));
+        capa.set_clip(0, 0, m.width, m.height);
+        this._opciones = new Opciones({
+            otro: () => {
+                this.cerrar();
+                this._skene.tapar(true);
+                this._ordenar('otro');
+            },
+            ajustes: () => {
+                this.cerrar();
+                this._skene.openPreferences();
+            },
+        });
+        this._opciones.leer();
+        this._iris = new Iris(capa, Math.round(Math.min(116, 96 * this._k)), this._opciones);
+        this._letrero = new St.Label({
+            style_class: 'skene-letrero',
+            y: m.height / 2 + (GRANDE.alto / 2 + 44) * this._k,
+        });
+        this._letrero.add_constraint(new Clutter.AlignConstraint({
+            source: capa, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
+        capa.add_child(this._letrero);
+
+        capa.connect('key-press-event', (_a, e) => this._tecla(e));
+        capa.connect('button-press-event', (_a, e) => {
+            if (this._iris.toca(e))
+                return Clutter.EVENT_PROPAGATE;
+            this.cerrar();
+            return Clutter.EVENT_STOP;
+        });
+        capa.connect('scroll-event', (_a, e) => this._rueda(e));
+        Main.uiGroup.add_child(capa);
+        this._permiso = Main.pushModal(capa, {actionMode: Shell.ActionMode.POPUP});
+        if (negado(this._permiso)) {
+            this.cerrar();
             return;
         }
-        this._w = w;
-        const cambiar = (metodo, f) => {
-            const original = w[metodo];
-            w[metodo] = (...args) => f(original.bind(w), ...args);
-        };
-        cambiar('_openOverlay', original => {
-            if (w._overlay)
-                return;
-            this._limpiar();
-            original();
-            this._pedirCatalogo();
-        });
-        cambiar('_closeOverlay', original => {
-            original();
-            this._limpiar();
-            this._skene.asomar(false);
-        });
-        cambiar('_rescan', original => {
-            original();
-            this._imagenes = [...w._items];
-            this._pintar(this._rutaActual());
-        });
-        cambiar('_buildSlice', (original, ruta, i) => this._tarjeta(original(ruta, i), ruta, i));
-        cambiar('_loadThumbnail', (original, ruta, i) => {
-            if (w._theme?.kind === 'comic') {
-                original(ruta, i);
-                if (w._pixbufs.has(i))
-                    this._vistas.set(ruta, w._pixbufs.get(i));
-                this._rotular(ruta, i);
-            } else {
-                this._traer(ruta);
-            }
-        });
-        cambiar('_applyCarouselVisual', (_original, i, ancho, alto) => this._dibujar(i, ancho, alto));
-        cambiar('_setFocus', (original, i) => {
-            original(i);
-            this._titular();
-        });
-        // Un animado tarda en abrir: al pasar por él vuelve lo que tenías.
-        cambiar('_schedulePreview', (original, ruta) => {
-            const imagen = !this._escenas.has(ruta) && ruta !== this._fija();
-            this._skene.asomar(imagen);
-            original(imagen ? ruta : this._fija() ?? ruta);
-        });
-        cambiar('_activate', (original, i) => this._elegir(original, i));
-        cambiar('_onKeyPress', (original, e) => this._tecla(e) ?? original(e));
-        this._pedirCatalogo();
-    }
+        capa.grab_key_focus();
+        this._quieta = !this._interfaz.get_boolean('enable-animations');
+        capa.ease({opacity: 255, duration: this._quieta ? 0 : 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        this._reloj = new Clutter.Timeline({actor: capa, duration: 1000, repeat_count: -1});
+        this._reloj.connect('new-frame', () => this._andar(this._reloj.get_delta()));
+        this._titular();
 
-    _soltar() {
-        const w = this._w;
-        if (!w)
-            return;
-        if (w._overlay)
-            w._closeOverlay();
-        for (const m of METODOS)
-            delete w[m];
-        this._w = null;
-    }
-
-    async _pedirCatalogo() {
         let texto = '';
         try {
-            texto = await this._skene.pedir('catalogo');
+            texto = await pedir('fondos');
         } catch (e) {
-            console.debug(`skene: sin catálogo: ${e.message}`);
+            console.warn(`skene: sin fondos: ${e.message}`);
+            this._aviso = 'El servicio de Skene no responde: systemctl --user restart skene';
         }
-        const w = this._w;
-        if (!w)
+        if (this._capa !== capa)
             return;
-        const [actual, ...filas] = texto.split('\n');
-        const igual = texto === this._texto;
-        this._texto = texto;
-        this._actual = actual;
-        this._escenas = new Map(filas.filter(f => f).map(f => {
+        const [puesto, ...filas] = texto.split('\n');
+        this._puesto = puesto;
+        this._items = filas.filter(f => f).map(f => {
             const [id, ruta, titulo] = f.split('\t');
-            return [ruta, {id, titulo}];
-        }));
-        // Si llegó distinto con el carrusel abierto, entra sin moverte de sitio,
-        // salvo que lo puesto sea un animado que aún no se veía.
-        if (w._overlay && !igual)
-            this._pintar(this._rutaActual() ?? w._items[w._focusIndex]);
-    }
-
-    _rutaActual() {
-        for (const [ruta, {id}] of this._escenas) {
-            if (id === this._actual)
-                return ruta;
-        }
-        return this._w?._items[this._w._focusIndex];
-    }
-
-    _fija() {
-        const o = this._w._originalWallpaper;
-        const oscuro = St.Settings.get().color_scheme === St.SystemColorScheme.PREFER_DARK;
-        const uri = o && (oscuro ? o.dark : o.light);
-        return uri?.startsWith('file://') ? decodeURIComponent(uri.slice(7)) : null;
-    }
-
-    _titulo(ruta) {
-        return this._escenas.get(ruta)?.titulo || nombre(ruta);
-    }
-
-    _pintar(foco) {
-        const w = this._w;
-        if (!w._overlay)
-            return;
-        w._stopLoading();
-        w._carouselArea.destroy_all_children();
-        MAPAS.forEach(m => w[m].clear());
-        w._sliceActors = [];
-        w._comicPanels = [];
-        w._polStart = 0;
-
-        const palabras = llano(this._consulta).split(/\s+/).filter(p => p);
-        w._items = [...this._imagenes, ...this._escenas.keys()].filter(ruta => {
-            const t = llano(this._titulo(ruta));
-            return palabras.every(p => t.includes(p));
+            return {id, ruta, titulo};
         });
-        w._items.forEach((ruta, i) => {
-            const tarjeta = w._buildSlice(ruta, i);
-            w._carouselArea.add_child(tarjeta);
-            w._sliceActors.push(tarjeta);
-            const vista = this._vistas.get(ruta);
-            if (vista) {
-                w._pixbufs.set(i, vista);
-                w._sliceDims.set(i, [vista.get_width(), vista.get_height()]);
+        const imagen = puesto ? null : this._imagenPuesta();
+        const actual = this._items.findIndex(t => puesto ? t.id === puesto : t.ruta === imagen);
+        this._indice = this._pos = Math.max(0, actual);
+        this._enfocar(this._indice);
+        this._colocar();
+    }
+
+    cerrar() {
+        const capa = this._capa;
+        if (!capa)
+            return;
+        this._iris.destroy();
+        this._iris = null;
+        this._opciones.destroy();
+        this._capa = null;
+        this._laboratorio.cerrar();
+        this._aviso = null;
+        this._reloj?.stop();
+        this._reloj = null;
+        if (this._espera)
+            GLib.source_remove(this._espera);
+        this._espera = 0;
+        if (this._permiso)
+            Main.popModal(this._permiso);
+        this._permiso = null;
+        this._tarjetas.clear();
+        capa.reactive = false;
+        capa.ease({
+            opacity: 0, duration: this._quieta ? 0 : 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => capa.destroy(),
+        });
+    }
+
+    _clave() {
+        return this._interfaz.get_string('color-scheme') === 'prefer-dark'
+            ? 'picture-uri-dark' : 'picture-uri';
+    }
+
+    _imagenPuesta() {
+        const uri = new Gio.Settings({schema_id: 'org.gnome.desktop.background'})
+            .get_string(this._clave());
+        return uri ? Gio.File.new_for_uri(uri).get_path() : null;
+    }
+
+    _enfocar(i) {
+        if (this._items.length)
+            this._indice = Math.min(this._items.length - 1, Math.max(0, i));
+        // En un salto largo no hay nada que ver por el camino.
+        const falta = this._indice - this._pos;
+        this._pos += Math.sign(falta) * Math.max(0, Math.abs(falta) - ALCANCE);
+        for (const [j, t] of this._tarjetas) {
+            if (Math.abs(j - this._indice) > ALCANCE + 1 && Math.abs(j - this._pos) > ALCANCE + 1) {
+                t.destroy();
+                this._tarjetas.delete(j);
             }
-        });
-        if (w._items.length) {
-            w._setFocus(Math.max(0, w._items.indexOf(foco)));
+        }
+        // Del elegido hacia afuera: es el orden en que se leen.
+        for (let d = 0; d <= ALCANCE; d++) {
+            this._tarjeta(this._indice + d);
+            this._tarjeta(this._indice - d);
+        }
+        this._titular();
+        this._asomar();
+        // Quien usa lector de pantalla oye el título.
+        this._tarjetas.get(this._indice)?.grab_key_focus();
+        if (this._quieta) {
+            this._pos = this._indice;
+            this._colocar();
         } else {
-            w._cancelPreview();
-            this._titular();
+            this._reloj.start();
         }
     }
 
-    _tarjeta(tarjeta, ruta, i) {
-        this._rotular(ruta, i);
-        if (this._escenas.has(ruta)) {
-            const marca = new St.Icon({
-                icon_name: 'media-playback-start-symbolic',
-                style_class: 'skene-marca',
+    // Se acerca más rápido cuanto más lejos está: con la flecha sostenida se desliza.
+    _andar(ms) {
+        const falta = this._indice - this._pos;
+        this._pos = Math.abs(falta) < 0.002
+            ? this._indice : this._pos + falta * (1 - Math.exp(-ms / PRISA_MS));
+        this._colocar();
+        if (this._pos === this._indice)
+            this._reloj.stop();
+    }
+
+    _colocar() {
+        const lejos = (GRANDE.ancho + CHICA.ancho) / 2 + SEPARA;
+        for (const [i, t] of this._tarjetas) {
+            const d = i - this._pos;
+            const a = Math.abs(d);
+            const foco = Math.max(0, 1 - a);
+            const escala = entre(CHICA.alto, GRANDE.alto, foco) / GRANDE.alto;
+            const x = Math.sign(d) *
+                (Math.min(a, 1) * lejos + Math.max(0, a - 1) * (CHICA.ancho + SEPARA));
+            t.visible = a < ALCANCE;
+            t.set_position((x - LARGO / 2) * this._k, -GRANDE.alto / 2 * this._k);
+            t.set_scale(escala, escala);
+            t.opacity = 255 * Math.min(1, Math.max(0, ALCANCE - a));
+            t._anchoVisible = entre(CHICA.ancho, GRANDE.ancho, foco) * this._k / escala;
+            t._corte.medir({
+                tam: [LARGO * this._k, GRANDE.alto * this._k],
+                ancho: t._anchoVisible,
+                grano: 1.3 / escala,
+                foco,
             });
+        }
+    }
+
+    // Los rectángulos se solapan. Toma solo el área inclinada que pinta Corte.
+    _pulsar(evento) {
+        const [x, y] = evento.get_coords();
+        for (const [i, t] of this._tarjetas) {
+            if (!t.visible)
+                continue;
+            const [ok, u, v] = t.transform_stage_point(x, y);
+            if (!ok || v < 0 || v > t.height)
+                continue;
+            const centro = t.width / 2 + SESGO * (v - t.height / 2);
+            if (Math.abs(u - centro) > t._anchoVisible / 2)
+                continue;
+            if (i === this._indice)
+                this._elegir();
+            else
+                this._enfocar(i);
+            break;
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _tarjeta(i) {
+        const item = this._items[i];
+        if (!item || this._tarjetas.has(i))
+            return;
+        const [ancho, alto] = [LARGO * this._k, GRANDE.alto * this._k];
+        const t = new St.Widget({
+            style_class: 'skene-tarjeta', reactive: true, can_focus: true, width: ancho, height: alto,
+            accessible_name: item.id ? `${item.titulo}, animado` : item.titulo,
+            clip_to_allocation: true,
+        });
+        t.set_pivot_point(0.5, 0.5);
+        t._corte = new Corte();
+        t.add_effect(t._corte);
+        t.connect('button-press-event', (_t, evento) => this._pulsar(evento));
+        if (item.id) {
+            const marca = new St.Icon({
+                icon_name: 'media-playback-start-symbolic', style_class: 'skene-marca'});
             marca.add_constraint(new Clutter.AlignConstraint({
-                source: tarjeta, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
+                source: t, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.42}));
             marca.add_constraint(new Clutter.AlignConstraint({
-                source: tarjeta, align_axis: Clutter.AlignAxis.Y_AXIS, factor: 0.95}));
-            tarjeta.add_child(marca);
+                source: t, align_axis: Clutter.AlignAxis.Y_AXIS, factor: 0.95}));
+            t.add_child(marca);
         }
-        return tarjeta;
+        this._tarjetas.set(i, t);
+        this._fila.add_child(t);
+        let viva = true;
+        t.connect('destroy', () => (viva = false));
+        this._laboratorio.chica(item.ruta, cuatro(ancho), Math.round(alto)).then(imagen => {
+            if (viva)
+                t.insert_child_at_index(this._cuadro(imagen, ancho, alto), 0);
+        }).catch(e => console.debug(`skene: sin miniatura de ${item.ruta}: ${e.message}`));
     }
 
-    async _traer(ruta) {
-        const pedidas = this._pedidas;
-        if (pedidas.has(ruta))
-            return;
-        pedidas.add(ruta);
-        let vista;
-        try {
-            const copia = Gio.File.new_for_path(this._lib.thumbnailCachePath(ruta, ANCHO, ALTO));
-            GLib.mkdir_with_parents(copia.get_parent().get_path(), 0o755);
-            vista = await miniatura(Gio.File.new_for_path(ruta), copia, ANCHO, ALTO, ALTO_TARJETA);
-        } catch (e) {
-            console.debug(`skene: sin miniatura de ${ruta}: ${e.message}`);
+    _cuadro(imagen, width, height) {
+        const content = St.ImageContent.new_with_preferred_size(imagen.ancho, imagen.alto);
+        pintarBytes(content, imagen);
+        return new Clutter.Actor({content, width, height});
+    }
+
+    // Una imagen se prueba detrás, a pantalla completa, sin tocar tus ajustes.
+    // Un animado tarda en abrir: al pasar por él se ve lo que tienes puesto.
+    _asomar() {
+        if (this._espera)
+            GLib.source_remove(this._espera);
+        this._espera = 0;
+        const item = this._items[this._indice];
+        const irse = () => this._previa.ease({
+            opacity: 0, duration: this._quieta ? 0 : 200, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        if (!item || item.id) {
+            irse();
             return;
         }
-        // El carrusel pudo cerrarse o filtrarse mientras tanto.
-        const w = this._w;
-        if (pedidas !== this._pedidas || !w?._overlay)
-            return;
-        this._vistas.set(ruta, vista);
-        const i = w._items.indexOf(ruta);
-        const tarjeta = w._sliceActors[i];
-        if (!tarjeta)
-            return;
-        w._pixbufs.set(i, vista);
-        w._sliceDims.set(i, [vista.get_width(), vista.get_height()]);
-        if (tarjeta.visible)
-            w._resliceVisual(i, tarjeta.width, tarjeta.height);
-    }
-
-    _dibujar(i, ancho, alto) {
-        const w = this._w;
-        const [tarjeta, actor, vista] = [w._sliceActors[i], w._sliceImgs.get(i), w._pixbufs.get(i)];
-        if (!tarjeta || !actor)
-            return;
-        const elegida = i === w._focusIndex;
-        tarjeta.style_class = elegida ? 'wallpapi-slice wallpapi-slice-selected' : 'wallpapi-slice';
-        const clave = this._clave(i, ancho, alto, elegida);
-        if (!vista || !w._coglContext || this._puestas.get(actor) === clave)
-            return;
-        const lamina = this._lamina(i, ancho, alto, elegida);
-        if (!lamina)
-            return;
-        actor.content.set_bytes(w._coglContext, lamina.bytes, Cogl.PixelFormat.RGBA_8888,
-            lamina.ancho, lamina.alto, lamina.fila);
-        actor.set_size(lamina.ancho, lamina.alto);
-        actor.set_position(Math.round((ancho - lamina.ancho) / 2), MARGEN);
-        actor.opacity = elegida ? 255 : 170;
-        this._puestas.set(actor, clave);
-        this._adelantar();
-    }
-
-    _clave(i, ancho, alto, elegida) {
-        return `${this._w._items[i]}|${ancho}|${alto}|${elegida}`;
-    }
-
-    _lamina(i, ancho, alto, elegida) {
-        const w = this._w;
-        const clave = this._clave(i, ancho, alto, elegida);
-        let lamina = this._laminas.get(clave);
-        if (!lamina) {
-            const corte = w._cropTo(w._pixbufs.get(i), Math.max(1, ancho), Math.max(1, alto - 2 * MARGEN));
-            if (!corte)
-                return null;
-            const p = this._lib.shearPixbuf(corte, SESGO, w._borderFor(elegida));
-            lamina = {bytes: new GLib.Bytes(p.get_pixels()), ancho: p.get_width(),
-                alto: p.get_height(), fila: p.get_rowstride()};
-            this._laminas.set(clave, lamina);
-        }
-        return lamina;
-    }
-
-    // En los ratos libres deja listas las tarjetas de la próxima flecha, de a una.
-    _adelantar() {
-        this._ocio ||= GLib.idle_add(GLib.PRIORITY_LOW, () => {
-            const w = this._w;
-            const foco = w?._focusIndex;
-            const falta = !w?._overlay ? null : [
-                [foco, ...CHICA, false], [foco + 1, ...GRANDE, true], [foco - 1, ...GRANDE, true],
-                [foco + 5, ...CHICA, false], [foco - 5, ...CHICA, false],
-                [foco + 2, ...GRANDE, true], [foco - 2, ...GRANDE, true],
-            ].find(t => w._pixbufs.has(t[0]) && !this._laminas.has(this._clave(...t)));
-            if (falta && this._lamina(...falta))
-                return GLib.SOURCE_CONTINUE;
-            this._ocio = 0;
+        this._espera = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PREVIA_MS, () => {
+            this._espera = 0;
+            const {width, height} = this._capa;
+            const capa = this._capa;
+            this._laboratorio.grande(item.ruta, cuatro(width), Math.round(height)).then(imagen => {
+                if (this._capa !== capa || this._items[this._indice] !== item)
+                    return;
+                this._previa.destroy_all_children();
+                this._previa.add_child(this._cuadro(imagen, width, height));
+                this._previa.ease({opacity: 255, duration: this._quieta ? 0 : 200,
+                    mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+            }).catch(e => console.debug(`skene: sin vista de ${item.ruta}: ${e.message}`));
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    _rotular(ruta, i) {
-        const rotulo = this._w._sliceLabels.get(i);
-        if (rotulo && this._escenas.has(ruta))
-            rotulo.text = this._titulo(ruta);
-    }
-
     _titular() {
-        const w = this._w;
-        if (!w._overlay)
-            return;
-        if (!this._letrero) {
-            const nuevo = (clase, y) => {
-                const l = new St.Label({style_class: clase, y});
-                l.add_constraint(new Clutter.AlignConstraint({
-                    source: w._overlay, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
-                w._overlay.add_child(l);
-                return l;
-            };
-            this._buscador = nuevo('skene-buscador', 64);
-            const alto = w._overlay.height;
-            this._letrero = nuevo('skene-letrero',
-                w._theme?.kind === 'carousel' ? Math.min(alto / 2 + 290, alto - 76) : alto - 76);
-        }
-        const n = w._items.length;
-        const ruta = w._items[w._focusIndex];
-        this._letrero.text = n ? this._titulo(ruta) : `Nada tuyo se llama «${this._consulta.trim()}»`;
-        this._buscador.text = this._consulta
-            ? `${this._consulta}  ·  ${n}`
-            : `${n} fondos  ·  escribe para buscar`;
+        const n = this._items.length;
+        this._letrero.text = n ? this._items[this._indice].titulo : this._aviso ?? '';
+        this._iris.mostrar(this._indice, n, !!this._items[this._indice]?.id, this._letrero.text);
     }
 
-    _tecla(evento) {
-        const w = this._w;
-        const tecla = evento.get_key_symbol();
-        const antes = this._consulta;
-        const M = Clutter.ModifierType;
-        if (evento.get_state() & (M.CONTROL_MASK | M.MOD1_MASK | M.SUPER_MASK | M.MOD4_MASK))
-            return undefined;
-        if (tecla === Clutter.KEY_Escape && antes) {
-            this._consulta = '';
-        } else if (tecla === Clutter.KEY_BackSpace) {
-            this._consulta = [...antes].slice(0, -1).join('');
-        } else {
-            const letra = Clutter.keysym_to_unicode(tecla);
-            const c = letra ? String.fromCodePoint(letra) : '';
-            if (!/^[\p{L}\p{N}\p{P}\p{S} ]$/u.test(c) || (c === ' ' && !antes))
-                return undefined;
-            this._consulta += c;
-        }
-        if (this._consulta !== antes)
-            this._pintar(w._items[w._focusIndex] ?? this._rutaActual());
+    _rueda(evento) {
+        if (this._iris.ampliado)
+            return Clutter.EVENT_STOP;
+        const D = Clutter.ScrollDirection;
+        const paso = {[D.UP]: -1, [D.LEFT]: -1, [D.DOWN]: 1, [D.RIGHT]: 1}[evento.get_scroll_direction()];
+        if (paso)
+            this._enfocar(this._indice + paso);
         return Clutter.EVENT_STOP;
     }
 
-    _elegir(original, i) {
-        const w = this._w;
-        const ruta = w._items[i];
-        const escena = this._escenas.get(ruta);
-        if (!ruta)
-            return;
-        if (escena) {
-            // Al cerrar sin confirmar, Wallpapi devuelve tu imagen: queda debajo.
-            this._skene.tapar(true);
-            w._closeOverlay();
-            if (escena.id !== this._actual)
-                this._ordenar(`pon ${escena.id}`);
-            this._actual = escena.id;
-        } else {
-            original(i);
-            if (this._actual) {
-                this._skene.asomar(true);
-                this._ordenar('quita');
-            }
-            this._actual = '';
+    _tecla(evento) {
+        const tecla = evento.get_key_symbol();
+        const saltos = {
+            [Clutter.KEY_Left]: -1, [Clutter.KEY_Right]: 1,
+            [Clutter.KEY_Up]: -1, [Clutter.KEY_Down]: 1,
+            [Clutter.KEY_Page_Up]: -ALCANCE, [Clutter.KEY_Page_Down]: ALCANCE,
+            [Clutter.KEY_Home]: -Infinity, [Clutter.KEY_End]: Infinity,
+        };
+        if (tecla === Clutter.KEY_F2 || (this._iris.ampliado && tecla === Clutter.KEY_Escape)) {
+            this._iris.alternar();
+            this._capa.grab_key_focus();
+        } else if (tecla === Clutter.KEY_m || tecla === Clutter.KEY_M) {
+            this._opciones.silenciar();
+        } else if (this._iris.ampliado) {
+            const D = St.DirectionType;
+            const rumbo = {
+                [Clutter.KEY_Left]: D.LEFT, [Clutter.KEY_Right]: D.RIGHT,
+                [Clutter.KEY_Up]: D.UP, [Clutter.KEY_Down]: D.DOWN,
+                [Clutter.KEY_Tab]: D.TAB_FORWARD, [Clutter.KEY_ISO_Left_Tab]: D.TAB_BACKWARD,
+            }[tecla];
+            if (rumbo !== undefined)
+                this._iris.mover(rumbo);
+        } else if (tecla in saltos) {
+            this._enfocar(this._indice + saltos[tecla]);
+        } else if (tecla === Clutter.KEY_Return || tecla === Clutter.KEY_KP_Enter) {
+            this._elegir();
+        } else if (tecla === Clutter.KEY_Escape) {
+            this.cerrar();
         }
+        return Clutter.EVENT_STOP;
+    }
+
+    _elegir() {
+        const item = this._items[this._indice];
+        if (!item)
+            return;
+        const puesto = this._puesto;
+        this.cerrar();
+        if (item.id) {
+            if (item.id !== puesto) {
+                this._skene.tapar(true);
+                this._ordenar(`pon ${item.id}`);
+            }
+            return;
+        }
+        const fondo = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+        fondo.set_string(this._clave(), Gio.File.new_for_path(item.ruta).get_uri());
+        if (fondo.get_string('picture-options') === 'none')
+            fondo.set_string('picture-options', 'zoom');
+        if (puesto)
+            this._ordenar('quita');
     }
 
     async _ordenar(orden) {
         try {
-            await this._skene.pedir(orden);
+            await pedir(orden);
         } catch (e) {
-            this._actual = '';
             Main.notifyError('Skene', e.message);
         }
         this._skene.tapar();
-        this._skene.asomar(false);
     }
 }

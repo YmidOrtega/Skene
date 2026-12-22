@@ -1,51 +1,94 @@
-import GdkPixbuf from 'gi://GdkPixbuf';
+// Las imágenes del carrusel, ya en píxeles: GNOME solo las lee y las sube a la
+// gráfica. Las que faltan las hace `revelar.js`, un proceso que vive mientras el
+// carrusel está abierto. Las chicas quedan guardadas para la próxima.
 
-const leer = (archivo, ancho, alto) => new Promise((bien, mal) => {
-    archivo.read_async(0, null, (_a, r) => {
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+
+Gio._promisify(Gio.File.prototype, 'query_info_async');
+Gio._promisify(Gio.File.prototype, 'load_bytes_async');
+
+const CARPETA = GLib.build_filenamev([GLib.get_user_cache_dir(), 'skene']);
+
+const leer = async (archivo, ancho, alto) => {
+    const [bytes] = await archivo.load_bytes_async(null);
+    if (bytes.get_size() !== ancho * alto * 3)
+        throw new Error('no mide lo que debe');
+    return {bytes, ancho, alto};
+};
+
+export class Laboratorio {
+    constructor() {
+        this._esperan = new Map();
+        this._vistas = 0;
+    }
+
+    cerrar() {
+        this._proceso?.get_stdin_pipe().close(null);
+        this._proceso = null;
+        for (const {mal} of this._esperan.values())
+            mal(new Error('se cerró el carrusel'));
+        this._esperan.clear();
+    }
+
+    async chica(ruta, ancho, alto) {
+        const ficha = await Gio.File.new_for_path(ruta)
+            .query_info_async('time::modified', 0, GLib.PRIORITY_DEFAULT, null);
+        const nombre = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256,
+            `${ruta}|${ficha.get_attribute_uint64('time::modified')}|${ancho}x${alto}`, -1);
+        const copia = Gio.File.new_for_path(GLib.build_filenamev([CARPETA, nombre]));
         try {
-            const flujo = archivo.read_finish(r);
-            GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(flujo, ancho, alto, true, null, (_p, s) => {
-                try {
-                    bien(GdkPixbuf.Pixbuf.new_from_stream_finish(s));
-                } catch (e) {
-                    mal(e);
-                }
-                flujo.close_async(0, null, null);
-            });
-        } catch (e) {
-            mal(e);
+            return await leer(copia, ancho, alto);
+        } catch {
+            await this._revelar(ruta, ancho, alto, copia.get_path());
+            return leer(copia, ancho, alto);
         }
-    });
-});
+    }
 
-function guardar(imagen, archivo) {
-    const [tipo, claves, valores] = imagen.get_has_alpha()
-        ? ['png', [], []] : ['jpeg', ['quality'], ['88']];
-    archivo.replace_async(null, false, 0, 0, null, (_a, r) => {
+    async grande(ruta, ancho, alto) {
+        const paso = Gio.File.new_for_path(GLib.build_filenamev(
+            [GLib.get_user_runtime_dir(), `skene-vista-${++this._vistas}`]));
+        await this._revelar(ruta, ancho, alto, paso.get_path());
         try {
-            const flujo = archivo.replace_finish(r);
-            imagen.save_to_streamv_async(flujo, tipo, claves, valores, null, (_p, s) => {
-                try {
-                    GdkPixbuf.Pixbuf.save_to_stream_finish(s);
-                } catch (e) {
-                    console.debug(`skene: miniatura sin guardar: ${e.message}`);
-                }
-                flujo.close_async(0, null, null);
-            });
-        } catch (e) {
-            console.debug(`skene: miniatura sin guardar: ${e.message}`);
+            return await leer(paso, ancho, alto);
+        } finally {
+            paso.delete_async(GLib.PRIORITY_LOW, null, null);
         }
-    });
-}
+    }
 
-// Decodifica en otro hilo: GNOME sigue pintando mientras tanto.
-// La copia guardada se lee ya al tamaño de la tarjeta grande.
-export async function miniatura(original, copia, ancho, alto, altoTarjeta) {
-    try {
-        return await leer(copia, ancho, altoTarjeta);
-    } catch {
-        const imagen = await leer(original, ancho, alto);
-        guardar(imagen, copia);
-        return imagen;
+    _revelar(ruta, ancho, alto, destino) {
+        return new Promise((bien, mal) => {
+            this._esperan.set(destino, {bien, mal});
+            this._proceso ??= this._abrir();
+            this._proceso.get_stdin_pipe().write_all(
+                new TextEncoder().encode(`${[ruta, ancho, alto, destino].join('\t')}\n`), null);
+        });
+    }
+
+    _abrir() {
+        const guion = Gio.File.new_for_uri(import.meta.url).get_parent().get_child('revelar.js');
+        const proceso = Gio.Subprocess.new(['gjs', '-m', guion.get_path(), CARPETA],
+            Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE |
+            Gio.SubprocessFlags.STDERR_SILENCE);
+        const salida = new Gio.DataInputStream({base_stream: proceso.get_stdout_pipe()});
+        const oir = () => salida.read_line_async(GLib.PRIORITY_DEFAULT, null, (o, r) => {
+            const [linea] = o.read_line_finish_utf8(r);
+            if (linea === null) {
+                if (this._proceso === proceso)
+                    this.cerrar();
+                return;
+            }
+            const fallo = linea.startsWith('mal ');
+            const destino = fallo ? linea.slice(4) : linea;
+            const quien = this._esperan.get(destino);
+            this._esperan.delete(destino);
+            if (fallo)
+                quien?.mal(new Error('no se pudo abrir'));
+            else
+                quien?.bien();
+            oir();
+        });
+        oir();
+        return proceso;
     }
 }

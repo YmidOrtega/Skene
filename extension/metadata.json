@@ -2,7 +2,19 @@
   "uuid": "skene@ymid",
   "name": "Skene",
   "description": "Pinta el fondo de Wallpaper Engine dentro del fondo de GNOME y avisa cuándo se ve.",
-  "shell-version": ["50"],
-  "session-modes": ["user", "unlock-dialog"],
-  "version": 1
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ],
+  "version": 2,
+  "url": "https://github.com/YmidOrtega/Skene"
 }

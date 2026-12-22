@@ -3,21 +3,19 @@
 // el clic derecho y la vista de actividades siguen como siempre.
 
 import Clutter from 'gi://Clutter';
-import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
+import St from 'gi://St';
 
 import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Background from 'resource:///org/gnome/shell/ui/background.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {Carrusel} from './carrusel.js';
+import {ATAJO, Carrusel} from './carrusel.js';
 import {Raton} from './raton.js';
-
-Gio._promisify(Gio.SocketClient.prototype, 'connect_async');
-Gio._promisify(Gio.OutputStream.prototype, 'write_bytes_async');
-Gio._promisify(Gio.OutputStream.prototype, 'splice_async');
+import {pedir} from './servicio.js';
+import {HIJO_NUEVO, disimular, maximizada, ponerTipo, videoSinClase} from './versiones.js';
 
 const NOMBRE = 'skene-fondo';
 const STEAM = 'steam_app_431960';
@@ -25,7 +23,6 @@ const STEAM = 'steam_app_431960';
 const ESPERA_MS = 700;
 const APARECER_MS = 900;
 const TELON_MS = 250;
-const NEGRO = Cogl.Color.from_string('#000')[1];
 const CALMA_MS = 250;
 const ESTRENO_MS = 4000;
 // Con menos escritorio que esto a la vista (los huecos entre ventanas en
@@ -59,14 +56,27 @@ export default class Skene extends Extension {
         this._senales = [];
         this._relojes = new Map();
         this._visto = null;
-        this._asomado = false;
 
-        this._elegido = Gio.File.new_for_path(
-            GLib.build_filenamev([GLib.get_user_state_dir(), 'skene', 'fondo']));
-        this._tapado = this._hayElegido();
-        this._vigia = this._elegido.monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, null);
-        this._vigia.connect('changed', () =>
-            this._luego('elegido', TELON_MS, () => this.tapar()));
+        // Los ajustes son archivos sueltos; los escribe el servicio.
+        this._estado = Gio.File.new_for_path(
+            GLib.build_filenamev([GLib.get_user_state_dir(), 'skene']));
+        GLib.mkdir_with_parents(this._estado.get_path(), 0o700);
+        this._tapado = !!this._ajuste('fondo');
+        try {
+            this._vigia = this._estado.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, null);
+            this._vigia.connect('changed', () => this._luego('ajustes', TELON_MS, () => {
+                this.tapar();
+                this._carrusel.atajo(this._ajuste('atajo') || ATAJO);
+            }));
+        } catch (e) {
+            // El sistema los reparte contados: sin él, los ajustes esperan al próximo inicio.
+            console.warn(`skene: sin vigía de ajustes: ${e.message}`);
+        }
+
+        this._interfaz = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
+        this._oir(this._interfaz, 'changed::enable-animations', () => this._pensar());
+        this._energia = Gio.PowerProfileMonitor.dup_default();
+        this._oir(this._energia, 'notify::power-saver-enabled', () => this._pensar());
 
         this._inyecciones = new InjectionManager();
         const yo = this;
@@ -76,6 +86,8 @@ export default class Skene extends Extension {
                 yo._colgar(actor);
                 return actor;
             });
+
+        disimular(this._inyecciones, v => v === this._ventana);
 
         // Mutter da por «pantalla completa» a toda ventana que mide lo mismo que
         // el monitor. Sin esto se esconde la barra y Caffeine no deja dormir.
@@ -110,6 +122,7 @@ export default class Skene extends Extension {
         Main.layoutManager._updateBackgrounds();
         this._vestir(global.stage);
         this._carrusel = new Carrusel(this);
+        this._carrusel.atajo(this._ajuste('atajo') || ATAJO);
         this._raton = new Raton((x, y) => this._libre(x, y));
         // `gnome-extensions info` solo dice ACTIVE cuando enable() termina.
         this._luego('saludo', 500, () => this._decir('hola'));
@@ -137,8 +150,10 @@ export default class Skene extends Extension {
         this._miradas.clear();
         this._inyecciones.clear();
         this._inyecciones = null;
-        this._vigia.cancel();
+        this._vigia?.cancel();
         this._vigia = null;
+        this._interfaz = null;
+        this._energia = null;
         delete global.display.get_monitor_in_fullscreen;
         this._devolver();
         for (const copia of [...this._copias])
@@ -199,7 +214,8 @@ export default class Skene extends Extension {
         const actor = v.get_compositor_private();
         const clase = v.get_wm_class();
         // Los videos se reconocen por la clase; las escenas, por el título.
-        if (!actor || (clase !== NOMBRE && (clase !== STEAM || v.get_title() !== NOMBRE)))
+        if (!actor || (clase !== NOMBRE && !videoSinClase(v, NOMBRE) &&
+            (clase !== STEAM || v.get_title() !== NOMBRE)))
             return false;
         if (this._ventana === v)
             return true;
@@ -215,11 +231,17 @@ export default class Skene extends Extension {
             [v, v.connect('raised', () => v.lower())],
             [v, v.connect('notify::minimized', () => v.minimized && v.unminimize())],
             [actor, actor.connect('notify::opacity', () => this._esconder())],
-            [actor, actor.connect('child-added', () => this._esconder())],
+            [actor, actor.connect(HIJO_NUEVO, () => this._esconder())],
         ];
         this._soltarFoco();
         this._acomodar();
         this._luego('aparecer', ESPERA_MS, () => {
+            const m = Main.layoutManager.primaryMonitor;
+            const r = v.get_frame_rect();
+            // Algunos GStreamer se quedan en su medida de fábrica: el video saldría
+            // borroso o en una esquina. No oyen si se les pide antes de verse.
+            if (m && r.width === 320 && r.height === 240)
+                v.move_resize_frame(false, m.x, m.y, m.width, m.height);
             for (const copia of this._copias)
                 this._mostrar(copia);
         });
@@ -236,8 +258,7 @@ export default class Skene extends Extension {
         const actor = v?.get_compositor_private();
         if (!actor)
             return;
-        if (v.get_window_type() !== Meta.WindowType.DESKTOP)
-            v.set_type(Meta.WindowType.DESKTOP);
+        ponerTipo(v, Meta.WindowType.DESKTOP);
         if (!v.is_on_all_workspaces())
             v.stick();
         if (actor.opacity !== 0) {
@@ -271,6 +292,8 @@ export default class Skene extends Extension {
         this._propias = [];
         this._ventana = null;
         this._raton?.seguir(false);
+        if (!this._vigia)
+            this._luego('ajustes', TELON_MS, () => this.tapar());
         for (const copia of this._copias) {
             copia.remove_all_transitions();
             copia.opacity = 0;
@@ -287,7 +310,7 @@ export default class Skene extends Extension {
         this._perder(v);
         const actor = v.get_compositor_private();
         if (actor) {
-            v.set_type(Meta.WindowType.NORMAL);
+            ponerTipo(v, Meta.WindowType.NORMAL);
             v.unstick();
             actor.opacity = 255;
             const oyente = a => {
@@ -327,8 +350,8 @@ export default class Skene extends Extension {
     }
 
     _colgar(fondo) {
-        const telon = new Clutter.Actor({
-            background_color: NEGRO, reactive: false, opacity: this._opacidadTelon()});
+        const telon = new St.Widget({
+            style: 'background-color: #000;', opacity: this._tapado ? 255 : 0});
         telon.add_constraint(new Clutter.BindConstraint({
             source: fondo, coordinate: Clutter.BindCoordinate.SIZE}));
         telon.connect('destroy', () => this._telones.delete(telon));
@@ -342,7 +365,7 @@ export default class Skene extends Extension {
         if (this._ventana && !this._relojes.has('aparecer')) {
             copia.source = this._ventana.get_compositor_private();
             this._encajar(copia);
-            copia.opacity = this._asomado ? 0 : 255;
+            copia.opacity = 255;
         }
     }
 
@@ -363,7 +386,7 @@ export default class Skene extends Extension {
         copia.source = this._ventana?.get_compositor_private() ?? null;
         this._encajar(copia);
         copia.ease({
-            opacity: this._asomado ? 0 : 255,
+            opacity: 255,
             duration: APARECER_MS,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
         });
@@ -383,20 +406,20 @@ export default class Skene extends Extension {
                 global.get_window_actors().some(a => this._adoptar(a.meta_window));
             if (!this._ventana)
                 return;
-            const visto = this._seVe();
+            const visto = this._comoSeVe();
             if (visto === this._visto)
                 return;
             // Congelado antes de su primer cuadro, se quedaría en negro.
             const falta = this._nacio + ESTRENO_MS - GLib.get_monotonic_time() / 1000;
-            if (!visto && falta > 0) {
+            if (visto !== '1' && falta > 0) {
                 this._luego('estreno', falta, () => this._pensar());
                 return;
             }
             this._visto = visto;
             // Los videos son de Wayland y no miran el ratón.
-            this._raton.seguir(visto &&
+            this._raton.seguir(visto === '1' &&
                 this._ventana.get_client_type() === Meta.WindowClientType.X11);
-            this._decir(`visto ${visto ? 1 : 0}`);
+            this._decir(`visto ${visto}`);
         });
     }
 
@@ -419,6 +442,14 @@ export default class Skene extends Extension {
         return new Set(this._ventanas().filter(v => v.is_fullscreen()).map(v => v.get_monitor()));
     }
 
+    _comoSeVe() {
+        if (!this._seVe())
+            return this._llenos().size ? 'lleno' : '0';
+        const calma = !this._interfaz.get_boolean('enable-animations') ||
+            this._energia.power_saver_enabled;
+        return calma ? 'quieto' : '1';
+    }
+
     _seVe() {
         if (Main.sessionMode.isLocked || Main.screenShield?.active)
             return false;
@@ -426,77 +457,41 @@ export default class Skene extends Extension {
             return true;
         const ventanas = this._ventanas();
         const tapados = new Set(ventanas
-            .filter(v => v.is_fullscreen() || v.is_maximized())
+            .filter(v => v.is_fullscreen() || maximizada(v))
             .map(v => v.get_monitor()));
         const marcos = ventanas.map(v => v.get_frame_rect());
         return Main.layoutManager.monitors.some(m => !tapados.has(m.index) &&
             destapado(Main.layoutManager.getWorkAreaForMonitor(m.index), marcos) > RENDIJA);
     }
 
-    _hayElegido() {
+    _ajuste(nombre) {
         try {
-            return this._elegido.load_contents(null)[1].some(b => b > 32);
+            const [, bytes] = this._estado.get_child(nombre).load_contents(null);
+            return new TextDecoder().decode(bytes).trim();
         } catch {
-            return false;
+            return '';
         }
-    }
-
-    _opacidadTelon() {
-        return this._tapado && !this._asomado ? 255 : 0;
     }
 
     // Con un animado elegido, tu imagen de GNOME no debe verse nunca: ni al
     // iniciar sesión ni mientras el motor cambia de uno a otro.
-    tapar(si = this._hayElegido()) {
+    tapar(si = !!this._ajuste('fondo')) {
         if (this._tapado === si)
             return;
         this._tapado = si;
         for (const telon of this._telones) {
             telon.ease({
-                opacity: this._opacidadTelon(),
+                opacity: si ? 255 : 0,
                 duration: TELON_MS,
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         }
     }
 
-    asomar(si) {
-        if (this._asomado === si)
-            return;
-        this._asomado = si;
-        for (const telon of this._telones) {
-            telon.remove_all_transitions();
-            telon.opacity = this._opacidadTelon();
-        }
-        for (const copia of this._copias) {
-            if (copia.source && !this._relojes.has('aparecer')) {
-                copia.remove_all_transitions();
-                copia.opacity = si ? 0 : 255;
-            }
-        }
-    }
-
     _decir(texto) {
-        this.pedir(texto).catch(e => {
+        pedir(texto).catch(e => {
             this._visto = null;
             console.debug(`skene: ${e.message}`);
         });
-    }
-
-    async pedir(texto) {
-        const camino = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'skene.sock']);
-        const cliente = new Gio.SocketClient({timeout: 60});
-        const conexion = await cliente.connect_async(Gio.UnixSocketAddress.new(camino), null);
-        await conexion.get_output_stream().write_bytes_async(
-            new GLib.Bytes(`${texto}\n`), GLib.PRIORITY_DEFAULT, null);
-        const todo = Gio.MemoryOutputStream.new_resizable();
-        await todo.splice_async(conexion.get_input_stream(),
-            Gio.OutputStreamSpliceFlags.CLOSE_SOURCE | Gio.OutputStreamSpliceFlags.CLOSE_TARGET,
-            GLib.PRIORITY_DEFAULT, null);
-        const dicho = new TextDecoder().decode(todo.steal_as_bytes().toArray()).trimEnd();
-        const corte = dicho.search(/\s|$/);
-        if (dicho.slice(0, corte) !== 'bien')
-            throw new Error(dicho.slice(corte + 1) || 'el servicio no respondió');
-        return dicho.slice(corte + 1);
     }
 }

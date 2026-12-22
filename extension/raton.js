@@ -1,18 +1,18 @@
 // Cuenta al servicio dónde va el cursor mientras pasa por el escritorio, para
-// las escenas que lo siguen. Con el cursor quieto no hace nada: GNOME deja de
-// mirar tras un segundo.
+// las escenas que lo siguen. Con el cursor quieto no hace nada, y en movimiento
+// solo oye un aviso por cuadro, por rápido que sea tu ratón.
 
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-import {getPointerWatcher} from 'resource:///org/gnome/shell/ui/pointerWatcher.js';
+import {rastreador} from './versiones.js';
 
 const CADA_MS = 33; // los 30 cuadros por segundo del motor
 
 export class Raton {
     constructor(libre) {
         this._libre = libre;
-        this._vigia = null;
+        this._sigue = false;
         this._conexion = null;
     }
 
@@ -21,15 +21,37 @@ export class Raton {
     }
 
     seguir(si) {
-        if (si === !!this._vigia)
+        if (si === this._sigue)
             return;
+        this._sigue = si;
+        this._cursor ??= rastreador();
         if (si) {
-            this._vigia = getPointerWatcher().addWatch(CADA_MS, (x, y) => this._contar(x, y));
+            this._esperar();
         } else {
-            this._vigia.remove();
-            this._vigia = null;
+            this._callar();
             this._colgar();
         }
+    }
+
+    _esperar() {
+        this._oido = this._cursor.connect('position-invalidated', () => {
+            this._callar();
+            this._pausa = GLib.timeout_add(GLib.PRIORITY_DEFAULT, CADA_MS, () => {
+                this._pausa = 0;
+                const [x, y] = global.get_pointer();
+                this._contar(x, y);
+                this._esperar();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+    }
+
+    _callar() {
+        if (this._oido)
+            this._cursor.disconnect(this._oido);
+        if (this._pausa)
+            GLib.source_remove(this._pausa);
+        this._oido = this._pausa = 0;
     }
 
     _colgar() {
