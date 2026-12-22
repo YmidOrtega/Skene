@@ -103,6 +103,7 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `sentidos.sh` | Sound, music and mouse (needs a `ritmo.wav` with noise) |
 | `mosaico.sh` | Freezing under tiled windows |
 | `telon.sh` | Your GNOME picture never showing through |
+| `relevo.sh` | The previous wallpaper never flashing back, frame by frame |
 | `rota.sh` | The timer, behind your back (needs `--features prisa`) |
 | `versiones.sh` | The essentials, on any GNOME from 45 to 51 |
 | `fantasma.sh` | Switching in a hurry, leaving no engine behind |

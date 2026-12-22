@@ -102,6 +102,7 @@ export class Carrusel {
         this._tarjetas = new Map();
         this._indice = this._pos = 0;
 
+        this._asomada = null;
         this._previa = new Clutter.Actor({
             opacity: 0, width: m.width, height: m.height});
         const velo = new St.Widget({style_class: 'skene-velo', width: m.width, height: m.height});
@@ -110,9 +111,9 @@ export class Carrusel {
         capa.set_clip(0, 0, m.width, m.height);
         this._opciones = new Opciones({
             otro: () => {
-                this.cerrar();
-                this._skene.tapar(true);
+                this._skene.despedir(true);
                 this._ordenar('otro');
+                this.cerrar();
             },
             ajustes: () => {
                 this.cerrar();
@@ -353,6 +354,7 @@ export class Carrusel {
                     return;
                 this._previa.destroy_all_children();
                 this._previa.add_child(this._cuadro(imagen, width, height));
+                this._asomada = item;
                 this._previa.ease({opacity: 255, duration: this._quieta ? 0 : 200,
                     mode: Clutter.AnimationMode.EASE_OUT_QUAD});
             }).catch(e => console.debug(`skene: sin vista de ${item.ruta}: ${e.message}`));
@@ -408,25 +410,43 @@ export class Carrusel {
         return Clutter.EVENT_STOP;
     }
 
-    _elegir() {
+    async _elegir() {
         const item = this._items[this._indice];
-        if (!item)
+        if (!item || this._eligiendo)
             return;
-        const puesto = this._puesto;
-        this.cerrar();
+        const [capa, puesto] = [this._capa, this._puesto];
+        // Si elegiste de prisa, detrás aún asoma otra imagen.
+        if (this._asomada !== item) {
+            this._previa.remove_all_transitions();
+            this._previa.opacity = 0;
+        }
         if (item.id) {
             if (item.id !== puesto) {
-                this._skene.tapar(true);
+                this._skene.despedir(true);
                 this._ordenar(`pon ${item.id}`);
             }
+            this.cerrar();
             return;
         }
         const fondo = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
-        fondo.set_string(this._clave(), Gio.File.new_for_path(item.ruta).get_uri());
-        if (fondo.get_string('picture-options') === 'none')
-            fondo.set_string('picture-options', 'zoom');
-        if (puesto)
+        const uri = Gio.File.new_for_path(item.ruta).get_uri();
+        const sinImagen = fondo.get_string('picture-options') === 'none';
+        // El carrusel no se va hasta que la imagen esté puesta detrás.
+        if (sinImagen || fondo.get_string(this._clave()) !== uri) {
+            this._eligiendo = true;
+            await this._skene.relevar(() => {
+                fondo.set_string(this._clave(), uri);
+                if (sinImagen)
+                    fondo.set_string('picture-options', 'zoom');
+            });
+            this._eligiendo = false;
+        }
+        if (puesto) {
+            this._skene.despedir(false);
             this._ordenar('quita');
+        }
+        if (this._capa === capa)
+            this.cerrar();
     }
 
     async _ordenar(orden) {
@@ -434,6 +454,8 @@ export class Carrusel {
             await pedir(orden);
         } catch (e) {
             Main.notifyError('Skene', e.message);
+            this._skene.recibir();
+            return;
         }
         this._skene.tapar();
     }

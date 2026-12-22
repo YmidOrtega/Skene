@@ -23,6 +23,7 @@ const STEAM = 'steam_app_431960';
 const ESPERA_MS = 700;
 const APARECER_MS = 900;
 const TELON_MS = 250;
+const RELEVO_MS = 1500;
 const CALMA_MS = 250;
 const ESTRENO_MS = 4000;
 // Con menos escritorio que esto a la vista (los huecos entre ventanas en
@@ -86,6 +87,17 @@ export default class Skene extends Extension {
                 yo._colgar(actor);
                 return actor;
             });
+        // GNOME funde la imagen nueva sobre la vieja durante un segundo. Si acabas de
+        // elegir, la vieja ya no pinta nada: se cambia de golpe, detrás del carrusel.
+        this._inyecciones.overrideMethod(Background.BackgroundManager.prototype,
+            '_swapBackgroundActor', original => function () {
+                const vieja = this.backgroundActor;
+                original.call(this);
+                if (yo._alRelevar) {
+                    vieja.destroy();
+                    yo._alRelevar(this);
+                }
+            });
 
         disimular(this._inyecciones, v => v === this._ventana);
 
@@ -148,6 +160,7 @@ export default class Skene extends Extension {
         for (const [v, ids] of this._miradas)
             ids.forEach(id => v.disconnect(id));
         this._miradas.clear();
+        this._alRelevar = null;
         this._inyecciones.clear();
         this._inyecciones = null;
         this._vigia?.cancel();
@@ -242,6 +255,8 @@ export default class Skene extends Extension {
             // borroso o en una esquina. No oyen si se les pide antes de verse.
             if (m && r.width === 320 && r.height === 240)
                 v.move_resize_frame(false, m.x, m.y, m.width, m.height);
+            if (this._ventana === this._despedida)
+                return;
             for (const copia of this._copias)
                 this._mostrar(copia);
         });
@@ -291,6 +306,7 @@ export default class Skene extends Extension {
             return;
         this._propias = [];
         this._ventana = null;
+        this._despedida = null;
         this._raton?.seguir(false);
         if (!this._vigia)
             this._luego('ajustes', TELON_MS, () => this.tapar());
@@ -362,7 +378,7 @@ export default class Skene extends Extension {
         this._copias.add(copia);
         fondo.add_child(copia);
         fondo.connect('notify::size', () => this._encajar(copia));
-        if (this._ventana && !this._relojes.has('aparecer')) {
+        if (this._ventana && this._ventana !== this._despedida && !this._relojes.has('aparecer')) {
             copia.source = this._ventana.get_compositor_private();
             this._encajar(copia);
             copia.opacity = 255;
@@ -486,6 +502,48 @@ export default class Skene extends Extension {
                 mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             });
         }
+    }
+
+    // Elegiste otro: el de ahora deja de verse ya, sin esperar a que su motor
+    // cierre. Debajo queda el telón si viene un animado, o tu imagen si no.
+    despedir(si) {
+        this._despedida = this._ventana;
+        this._tapado = si;
+        for (const actor of [...this._copias, ...this._telones])
+            actor.remove_all_transitions();
+        for (const copia of this._copias)
+            copia.opacity = 0;
+        for (const telon of this._telones)
+            telon.opacity = si ? 255 : 0;
+    }
+
+    // El nuevo no se pudo poner: vuelve el que estaba.
+    recibir() {
+        if (this._despedida && this._despedida === this._ventana) {
+            this._despedida = null;
+            for (const copia of this._copias)
+                this._mostrar(copia);
+        }
+        this.tapar();
+    }
+
+    // Hace un cambio de imagen y espera a que esté puesta en todas las pantallas.
+    relevar(cambiar) {
+        return new Promise(listo => {
+            const faltan = new Set(Main.layoutManager._bgManagers);
+            const fin = () => {
+                this._alRelevar = null;
+                listo();
+            };
+            this._luego('relevo', RELEVO_MS, fin);
+            this._alRelevar = quien => {
+                faltan.delete(quien);
+                // Un respiro: el cuadro con la imagen nueva aún no se ha pintado.
+                if (!faltan.size)
+                    this._luego('relevo', 34, fin);
+            };
+            cambiar();
+        });
     }
 
     _decir(texto) {
