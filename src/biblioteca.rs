@@ -85,12 +85,43 @@ fn dentro(carpeta: &Path, nombre: &str) -> Option<PathBuf> {
     (real.is_file() && real.starts_with(carpeta.canonicalize().ok()?)).then_some(ruta)
 }
 
+impl Fondo {
+    pub fn se_puede(&self) -> bool {
+        matches!(self.tipo, Tipo::Escena | Tipo::Video)
+    }
+}
+
 /// Lo que lee el carrusel: id, miniatura y título, separados por tabulador.
 pub fn catalogo(fondos: &[Fondo]) -> String {
     fondos
         .iter()
-        .filter(|f| matches!(f.tipo, Tipo::Escena | Tipo::Video))
+        .filter(|f| f.se_puede())
         .filter_map(|f| Some(format!("\n{}\t{}\t{}", f.id, f.vista.as_ref()?.to_str()?, f.titulo)))
+        .collect()
+}
+
+/// Tus imágenes, en el mismo formato: sin id.
+pub fn imagenes(carpeta: &Path) -> String {
+    let mut rutas: Vec<String> = fs::read_dir(carpeta)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.path().to_str().map(str::to_owned))
+        .filter(|r| !r.contains(char::is_control))
+        .filter(|r| {
+            r.rsplit_once('.').is_some_and(|(_, ext)| {
+                ["jpg", "jpeg", "png", "webp", "avif", "jxl"]
+                    .contains(&ext.to_ascii_lowercase().as_str())
+            })
+        })
+        .collect();
+    rutas.sort_by_key(|r| r.to_lowercase());
+    rutas
+        .iter()
+        .map(|r| {
+            let nombre = r.rsplit('/').next().unwrap_or(r);
+            format!("\n\t{r}\t{}", nombre.rsplit_once('.').map_or(nombre, |(n, _)| n))
+        })
         .collect()
 }
 
@@ -144,6 +175,13 @@ mod pruebas {
         let con = |id: &str, tipo| Fondo { vista: Some("/x/a.jpg".into()), tipo, ..f(id, "T") };
         let v = [con("1", Tipo::Escena), con("2", Tipo::Video), con("4", Tipo::Web), f("3", "sin")];
         assert_eq!(catalogo(&v), "\n1\t/x/a.jpg\tT\n2\t/x/a.jpg\tT");
+    }
+
+    #[test]
+    fn solo_las_imagenes_de_la_carpeta() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("pruebas");
+        assert_eq!(imagenes(&docs), "", "los guiones no son fondos");
+        assert_eq!(imagenes(Path::new("/no/existe")), "");
     }
 
     #[test]

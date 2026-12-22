@@ -2,8 +2,16 @@
 // correr luego para alcanzar todo el tiempo perdido.
 imports.gi.versions.Gst = '1.0';
 imports.gi.versions.GstPbutils = '1.0';
-const {Gio, GioUnix, GLib, Gst, GstPbutils} = imports.gi;
+const {Gio, GLib, Gst, GstPbutils} = imports.gi;
 const System = imports.system;
+// Antes de GNOME 46 vivía dentro de Gio.
+const EntradaUnix = (() => {
+    try {
+        return imports.gi.GioUnix.InputStream;
+    } catch {
+        return Gio.UnixInputStream;
+    }
+})();
 
 const [ruta, nombre, pantallaAncho, pantallaAlto, suena] = ARGV;
 GLib.set_prgname(nombre);
@@ -87,7 +95,7 @@ function abrir(camino) {
 }
 abrir(EN_GPU);
 
-const ordenes = new Gio.DataInputStream({base_stream: GioUnix.InputStream.new(0, false)});
+const ordenes = new Gio.DataInputStream({base_stream: EntradaUnix.new(0, false)});
 const escuchar = () => ordenes.read_line_async(GLib.PRIORITY_DEFAULT, null, (o, r) => {
     const [linea] = o.read_line_finish_utf8(r);
     if (linea === null)

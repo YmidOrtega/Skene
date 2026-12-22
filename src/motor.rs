@@ -144,6 +144,8 @@ fn caja_video(r: &Rutas, archivo: &Path, puerta: Option<&Puerta>) -> Command {
     oir(&mut c, puerta);
     // OpenGL de escritorio: el de móviles no comparte memoria con el decodificador.
     c.env("GST_GL_API", "opengl3").env("GST_GL_PLATFORM", "egl");
+    // Sin una lengua UTF-8, gjs no sabe leer ni su propio guion.
+    c.env("LC_ALL", "C.UTF-8");
     c.env("HOME", "/tmp").args(["--chdir", "/tmp", "--", "gjs", "-c", include_str!("video.js")]);
     let (ancho, alto) = pantalla();
     c.arg(archivo).arg(VENTANA).args([ancho.to_string(), alto.to_string()]);
@@ -223,13 +225,13 @@ fn escena(r: &Rutas, id: &str, puerta: Option<&Puerta>) -> Result<Command, Strin
 
 pub struct Motor {
     hijo: Child,
-    _puerta: Option<Puerta>,
+    puerta: Option<Puerta>,
 }
 
 impl Motor {
-    pub fn abrir(r: &Rutas, fondo: &Fondo) -> Result<Self, String> {
+    pub fn abrir(r: &Rutas, fondo: &Fondo, audio: bool) -> Result<Self, String> {
         // Muda o no, una escena necesita la puerta para bailar con tu música.
-        let puerta = (r.suena() || fondo.tipo == Tipo::Escena)
+        let puerta = (audio && (r.suena() || fondo.tipo == Tipo::Escena))
             .then(|| Puerta::abrir(r, r.suena()))
             .flatten();
         let mut c = match (&fondo.tipo, &fondo.archivo) {
@@ -254,7 +256,12 @@ impl Motor {
         let copia = registro.try_clone().map_err(|e| e.to_string())?;
         c.stdout(registro).stderr(copia);
         let hijo = c.spawn().map_err(|e| format!("no pude abrir la caja (bwrap): {e}"))?;
-        Ok(Self { hijo, _puerta: puerta })
+        Ok(Self { hijo, puerta })
+    }
+
+    /// `false` si para eso hay que reabrir el fondo.
+    pub fn sonar(&self, si: bool) -> bool {
+        self.puerta.as_ref().map_or(!si, |p| p.sonar(si))
     }
 
     pub fn vivo(&mut self) -> bool {
@@ -284,9 +291,22 @@ impl Motor {
         }
     }
 
-    pub fn cerrar(mut self) {
+    /// La caja muere con quien la abrió, pero solo desde que alcanza a pedirlo:
+    /// si se cierra recién nacida, el motor sobrevive y su ventana aparece luego,
+    /// encima de todo. Por eso se busca lo que haya quedado.
+    pub fn cerrar(mut self, r: &Rutas) {
         let _ = self.hijo.kill();
         let _ = self.hijo.wait();
+        for _ in 0..50 {
+            let quedan = procesos(r);
+            if quedan.is_empty() {
+                return;
+            }
+            for p in quedan {
+                let _ = kill_process(p, Signal::KILL);
+            }
+            sleep(Duration::from_millis(10));
+        }
     }
 }
 

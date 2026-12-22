@@ -6,27 +6,33 @@ mod motor;
 mod raton;
 mod rutas;
 mod sonido;
+mod turno;
 
 use std::{
     env, fs,
     io::{BufRead, BufReader, Cursor, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, Stdio},
     thread,
     time::Duration,
 };
 
 use motor::Motor;
 use rutas::{Rutas, enchufe};
+use turno::{Baraja, Rota, Vista};
 
 const AYUDA: &str = "\
 skene: los fondos de Wallpaper Engine, detrás de GNOME
 
   skene lista [palabras]   tus fondos
   skene pon <id|palabras>  cambia el fondo
+  skene otro [palabras]    uno al azar, sin repetir
+  skene rota 30m [palabras]  cambia solo: 30m, 2h, 1d; `rota no` lo apaga
   skene quita              vuelve a tu fondo de GNOME
   skene pausa | sigue      lo congela o lo reanuda
   skene sonido si | no     el del fondo; tu música lo mueve igual
+  skene imagenes <carpeta> de dónde salen tus imágenes del carrusel
+  skene atajo <teclas>     el del carrusel: '<Super><Shift>w'
   skene estado             qué hace ahora
   skene servicio           lo que arranca systemd";
 
@@ -35,10 +41,13 @@ fn main() -> ExitCode {
     let resto = args.get(1..).unwrap_or_default().join(" ");
     let salida = match args.first().map(String::as_str) {
         Some("servicio") => servicio().map(|()| String::new()),
-        Some("lista") => lista(&resto),
+        Some("lista") => Ok(lista(&resto)),
         Some("pon") => pon(&resto),
         Some(o @ ("quita" | "pausa" | "sigue" | "estado")) => pedir(o),
-        Some("sonido") => pedir(&format!("sonido {resto}")),
+        Some("imagenes") => imagenes(&resto),
+        // Lo usa el instalador.
+        Some("falta") => Ok(Rutas::buscar().falta().unwrap_or_default().to_owned()),
+        Some(o @ ("sonido" | "rota" | "otro" | "atajo")) => pedir(&format!("{o} {resto}")),
         None | Some("ayuda" | "--help" | "-h") => Ok(AYUDA.to_owned()),
         Some(otra) => Err(format!("no conozco «{otra}»\n\n{AYUDA}")),
     };
@@ -65,16 +74,16 @@ fn renglones<'a>(fondos: impl IntoIterator<Item = &'a biblioteca::Fondo>) -> Str
         .join("\n")
 }
 
-fn lista(consulta: &str) -> Result<String, String> {
-    let fondos = biblioteca::leer(&Rutas::buscar()?.taller);
-    Ok(renglones(biblioteca::buscar(&fondos, consulta)))
+fn lista(consulta: &str) -> String {
+    let fondos = biblioteca::leer(&Rutas::buscar().taller);
+    renglones(biblioteca::buscar(&fondos, consulta))
 }
 
 fn pon(consulta: &str) -> Result<String, String> {
     if consulta.is_empty() {
         return Err("dime cuál: `skene pon frieren`".into());
     }
-    let fondos = biblioteca::leer(&Rutas::buscar()?.taller);
+    let fondos = biblioteca::leer(&Rutas::buscar().taller);
     match biblioteca::buscar(&fondos, consulta).as_slice() {
         [] => Err(format!("ningún fondo tuyo se llama «{consulta}»")),
         [f] => pedir(&format!("pon {}", f.id)).map(|_| f.titulo.clone()),
@@ -84,6 +93,19 @@ fn pon(consulta: &str) -> Result<String, String> {
             renglones(varios.iter().copied())
         )),
     }
+}
+
+/// La ruta se completa aquí: el servicio no sabe en qué carpeta estás.
+fn imagenes(carpeta: &str) -> Result<String, String> {
+    let ruta = match carpeta {
+        "" => String::new(),
+        r => fs::canonicalize(r)
+            .map_err(|e| format!("{r}: {e}"))?
+            .to_str()
+            .ok_or("esa ruta tiene letras que no sé leer")?
+            .to_owned(),
+    };
+    pedir(&format!("imagenes {ruta}"))
 }
 
 fn pedir(orden: &str) -> Result<String, String> {
@@ -106,14 +128,31 @@ const PACIENCIA: Duration = Duration::from_secs(12);
 struct Servicio {
     rutas: Rutas,
     motor: Option<(String, Motor)>,
-    visto: bool,
+    vista: Vista,
     pausa: bool,
     llego: bool,
     turno: u32,
+    // La extensión lo mostró alguna vez.
+    estrenado: bool,
+    // Cada plazo tiene su número: los avisos de plazos viejos no cuentan.
+    plazo: u32,
+    toca: bool,
+    baraja: Baraja,
+}
+
+fn avisar(tras: Duration, orden: String) {
+    thread::spawn(move || {
+        thread::sleep(tras);
+        let _ = pedir(&orden);
+    });
 }
 
 impl Servicio {
     fn abrir(&mut self, id: &str) -> Result<(), String> {
+        self.abrir_con(id, true)
+    }
+
+    fn abrir_con(&mut self, id: &str, audio: bool) -> Result<(), String> {
         // Sin la extensión sería una ventana a pantalla completa, sin botón de
         // cerrar, encima de todo lo tuyo.
         if !extension_viva() {
@@ -121,13 +160,20 @@ impl Servicio {
                         (si es nueva, cierra sesión y vuelve a entrar)"
                 .into());
         }
+        if self.rutas.falta().is_some() {
+            self.rutas = Rutas::buscar();
+        }
+        if let Some(falta) = self.rutas.falta() {
+            return Err(falta.into());
+        }
         let fondo = biblioteca::uno(&self.rutas.taller.join(id))
             .ok_or_else(|| format!("ya no tienes el fondo {id}"))?;
         self.cerrar();
-        self.motor = Some((id.to_owned(), Motor::abrir(&self.rutas, &fondo)?));
-        self.visto = true;
+        self.motor = Some((id.to_owned(), Motor::abrir(&self.rutas, &fondo, audio)?));
+        self.vista = Vista::Libre;
         self.pausa = false;
         self.llego = false;
+        self.estrenado = false;
         self.turno += 1;
         Ok(())
     }
@@ -135,16 +181,54 @@ impl Servicio {
     /// Rara vez el motor abre y su ventana no llega a GNOME. La extensión avisa
     /// en cuanto la tiene: si no lo hizo, se reabre, una sola vez.
     fn vigilar(&self) {
-        let orden = format!("llego {}", self.turno);
-        thread::spawn(move || {
-            thread::sleep(PACIENCIA);
-            let _ = pedir(&orden);
-        });
+        avisar(PACIENCIA, format!("llego {}", self.turno));
+    }
+
+    fn poner(&mut self, id: &str) -> Result<(), String> {
+        self.abrir(id)?;
+        self.vigilar();
+        self.contar(Duration::ZERO);
+        self.rutas.guardar(id)
+    }
+
+    fn rota(&self) -> Option<Rota> {
+        Rota::de(&self.rutas.leer("rota")?)
+    }
+
+    fn contar(&mut self, lleva: Duration) {
+        self.plazo += 1;
+        self.toca = false;
+        if let Some(r) = self.rota()
+            && self.motor.is_some()
+        {
+            avisar(r.cada.saturating_sub(lleva), format!("toca {}", self.plazo));
+        }
+    }
+
+    fn otro(&mut self, palabras: &str) -> Result<String, String> {
+        let fondos = biblioteca::leer(&self.rutas.taller);
+        let puesto = self.motor.as_ref().map(|(id, _)| id.as_str());
+        let elegido = self
+            .baraja
+            .sacar(&fondos, palabras, puesto, turno::azar())
+            .ok_or("no hay otro que poner")?;
+        self.poner(&elegido.id)?;
+        Ok(elegido.titulo.clone())
+    }
+
+    fn rotar(&mut self) {
+        let Some(r) = self.rota().filter(|_| self.toca && !self.pausa && self.estrenado) else {
+            return;
+        };
+        if let Err(e) = self.otro(&r.palabras) {
+            eprintln!("skene: no pude cambiar solo: {e}");
+            self.contar(Duration::ZERO);
+        }
     }
 
     fn cerrar(&mut self) {
         if let Some((_, motor)) = self.motor.take() {
-            motor.cerrar();
+            motor.cerrar(&self.rutas);
         }
     }
 
@@ -153,7 +237,7 @@ impl Servicio {
     }
 
     fn acomodar(&mut self) {
-        let quieto = self.pausa || !self.visto;
+        let quieto = self.pausa || self.vista != Vista::Libre;
         if let Some((_, motor)) = &mut self.motor {
             motor.aquietar(&self.rutas, quieto);
         }
@@ -162,12 +246,11 @@ impl Servicio {
     fn atender(&mut self, orden: &str) -> Result<String, String> {
         match orden.split_once(' ').unwrap_or((orden, "")) {
             ("pon", id) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {
-                self.abrir(id)?;
-                self.vigilar();
-                self.rutas.guardar(id)?;
+                self.poner(id)?;
             }
             ("quita", _) => {
                 self.cerrar();
+                self.contar(Duration::ZERO);
                 self.rutas.guardar("")?;
             }
             ("hola", _) => {
@@ -176,14 +259,47 @@ impl Servicio {
                 {
                     self.abrir(&id)?;
                     self.vigilar();
+                    self.contar(self.rutas.puesto_hace());
                 }
             }
             ("adios", _) => self.cerrar(),
             ("visto", v) => {
                 self.llego = true;
-                self.visto = v == "1";
+                self.vista = Vista::de(v);
+                self.estrenado |= self.vista.se_ve();
                 self.acomodar();
+                if self.vista == Vista::Tapado {
+                    self.rotar();
+                }
             }
+            ("toca", plazo) if plazo == self.plazo.to_string() => {
+                self.toca = true;
+                if self.vista == Vista::Tapado {
+                    self.rotar();
+                }
+                avisar(turno::GRACIA, format!("ya {}", self.plazo));
+            }
+            ("ya", plazo) if plazo == self.plazo.to_string() => {
+                if self.vista.se_ve() {
+                    self.rotar();
+                }
+            }
+            // De un plazo que ya no corre.
+            ("toca" | "ya", _) => {}
+            ("otro", palabras) => return self.otro(palabras),
+            ("rota", "") => {
+                return Ok(self.rutas.leer("rota").unwrap_or_else(|| "no rota".into()));
+            }
+            ("rota", v) => {
+                let v = if v == "no" { "" } else { v };
+                if !v.is_empty() && Rota::de(v).is_none() {
+                    return Err("dime cada cuánto: `skene rota 30m`, `2h`, `1d` o `no`".into());
+                }
+                self.rutas.escribir("rota", v)?;
+                self.contar(Duration::ZERO);
+            }
+            ("imagenes", ruta) => self.rutas.escribir("imagenes", ruta)?,
+            ("atajo", teclas) => self.rutas.escribir("atajo", teclas)?,
             ("llego", turno) => {
                 if turno == self.turno.to_string()
                     && !self.llego
@@ -191,8 +307,8 @@ impl Servicio {
                     && let Some((id, _)) = &self.motor
                 {
                     let id = id.clone();
-                    eprintln!("skene: la ventana de {id} no llegó: lo reabro");
-                    self.abrir(&id)?;
+                    eprintln!("skene: la ventana de {id} no llegó: lo reabro, mudo por si es el audio");
+                    self.abrir_con(&id, false)?;
                 }
             }
             ("pausa", _) => {
@@ -206,19 +322,45 @@ impl Servicio {
             ("sonido", v @ ("si" | "sí" | "no")) => {
                 self.rutas.sonar(v != "no")?;
                 if self.vivo()
-                    && let Some((id, _)) = &self.motor
+                    && let Some((id, motor)) = &self.motor
+                    && !motor.sonar(v != "no")
                 {
                     let id = id.clone();
                     self.abrir(&id)?;
                     self.vigilar();
                 }
+                // Un fondo recién abierto quizá no había empezado a sonar.
+                if v == "no" {
+                    avisar(Duration::from_secs(3), "callado".into());
+                }
+            }
+            ("callado", _) => {
+                if !self.rutas.suena()
+                    && let Some((_, motor)) = &self.motor
+                {
+                    motor.sonar(false);
+                }
             }
             ("sonido", _) => return Err("dime `skene sonido si` o `skene sonido no`".into()),
-            ("catalogo", _) => {
+            ("fondos", _) => {
                 let vivo = self.vivo();
                 let puesto = self.motor.as_ref().filter(|_| vivo).map_or("", |(id, _)| id);
-                let fondos = biblioteca::leer(&self.rutas.taller);
-                return Ok(format!("{puesto}{}", biblioteca::catalogo(&fondos)));
+                let animados = biblioteca::catalogo(&biblioteca::leer(&self.rutas.taller));
+                let imagenes = biblioteca::imagenes(&self.rutas.imagenes());
+                return Ok(format!("{puesto}{imagenes}{animados}"));
+            }
+            ("ajustes", _) => {
+                let vivo = self.vivo();
+                return Ok(format!(
+                    "rota\t{}\nsonido\t{}\npausa\t{}\nimagenes\t{}\natajo\t{}\nfalta\t{}",
+                    self.rutas.leer("rota").unwrap_or_default(),
+                    if self.rutas.suena() { "si" } else { "no" },
+                    // Vacío: no hay un animado que pausar.
+                    if !vivo { "" } else if self.pausa { "si" } else { "no" },
+                    self.rutas.imagenes().display(),
+                    self.rutas.leer("atajo").unwrap_or_default(),
+                    self.rutas.falta().unwrap_or_default(),
+                ));
             }
             ("estado", _) => {
                 let vivo = self.vivo();
@@ -227,7 +369,10 @@ impl Servicio {
                     Some((id, _)) if !vivo => format!("{id} se cerró: mira motor.log"),
                     Some((id, _)) if self.pausa => format!("{id} en pausa"),
                     Some((id, _)) if !self.llego => format!("{id} abriéndose"),
-                    Some((id, _)) if !self.visto => format!("{id} congelado: no se ve"),
+                    Some((id, _)) if self.vista == Vista::Quieto => {
+                        format!("{id} quieto: ahorro de energía o animaciones apagadas")
+                    }
+                    Some((id, _)) if !self.vista.se_ve() => format!("{id} congelado: no se ve"),
                     Some((id, _)) => format!("{id} a la vista"),
                 });
             }
@@ -237,12 +382,15 @@ impl Servicio {
     }
 }
 
+/// Directo a GNOME: `gnome-extensions` calla en los viejos y tarda en los nuevos.
 fn extension_viva() -> bool {
-    Command::new("gnome-extensions")
-        .args(["info", "skene@ymid"])
-        .env("LC_ALL", "C")
+    Command::new("gdbus")
+        .args(["call", "--session", "--timeout", "5", "--dest", "org.gnome.Shell"])
+        .args(["--object-path", "/org/gnome/Shell"])
+        .args(["--method", "org.gnome.Shell.Extensions.GetExtensionInfo", "skene@ymid"])
+        .stderr(Stdio::null())
         .output()
-        .is_ok_and(|s| String::from_utf8_lossy(&s.stdout).contains("State: ACTIVE"))
+        .is_ok_and(|s| String::from_utf8_lossy(&s.stdout).contains("'state': <1.0>"))
 }
 
 fn servicio() -> Result<(), String> {
@@ -254,7 +402,18 @@ fn servicio() -> Result<(), String> {
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let oido = UnixListener::bind(&camino).map_err(|e| format!("no pude abrir el socket: {e}"))?;
 
-    let mut s = Servicio { rutas: Rutas::buscar()?, motor: None, visto: true, pausa: false, llego: false, turno: 0 };
+    let mut s = Servicio {
+        rutas: Rutas::buscar(),
+        motor: None,
+        vista: Vista::Libre,
+        pausa: false,
+        llego: false,
+        turno: 0,
+        estrenado: false,
+        plazo: 0,
+        toca: false,
+        baraja: Baraja::default(),
+    };
     // Si la extensión aún no está (al iniciar sesión), ella saludará.
     if extension_viva()
         && let Err(e) = s.atender("hola")
@@ -264,7 +423,7 @@ fn servicio() -> Result<(), String> {
     for conexion in oido.incoming().flatten() {
         let _ = conexion.set_read_timeout(Some(Duration::from_secs(2)));
         let mut linea = String::new();
-        let mut lector = BufReader::new((&conexion).take(256));
+        let mut lector = BufReader::new((&conexion).take(4096));
         if lector.read_line(&mut linea).is_err() {
             continue;
         }
