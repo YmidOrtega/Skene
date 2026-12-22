@@ -1,0 +1,20 @@
+.skene-buscador {
+  font-size: 12pt;
+  color: rgba(255, 255, 255, 0.6);
+  text-align: center;
+}
+
+.skene-letrero {
+  font-size: 14pt;
+  font-weight: bold;
+  color: #ffffff;
+  text-align: center;
+}
+
+.skene-marca {
+  icon-size: 14px;
+  padding: 7px;
+  border-radius: 99px;
+  color: #ffffff;
+  background-color: rgba(9, 9, 14, 0.7);
+}
