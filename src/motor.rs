@@ -8,6 +8,8 @@ use std::{
     os::unix::fs::symlink,
     path::Path,
     process::{Child, Command, Stdio},
+    thread::sleep,
+    time::Duration,
 };
 
 use rustix::process::{Pid, Signal, kill_process};
@@ -18,8 +20,14 @@ use crate::{
     sonido::Puerta,
 };
 
-/// El título de la ventana: por él la reconoce la extensión de GNOME.
 pub const VENTANA: &str = "skene-fondo";
+
+/// Las paredes de la caja: sin red, sin ver otros procesos ni su memoria, y se
+/// cae con Skene. Son el serial del sello del README.
+const PAREDES: &str =
+    "--unshare-net --unshare-pid --unshare-ipc --die-with-parent --new-session";
+
+const MARCA: &str = "SKENE_CAJA";
 
 /// Un espejo de enlaces al Wallpaper Engine de Steam, con ajustes propios: así
 /// se actualiza solo y no toca los tuyos.
@@ -53,10 +61,9 @@ fn ver(c: &mut Command, ruta: impl AsRef<Path>) {
     c.arg("--ro-bind-try").arg(ruta.as_ref()).arg(ruta.as_ref());
 }
 
-/// Lo común: un mundo sin red y con las carpetas de la gente vacías.
-fn caja(entorno: &[&str]) -> Command {
+fn caja(r: &Rutas, entorno: &[&str]) -> Command {
     let mut c = Command::new("bwrap");
-    c.args(["--unshare-net", "--unshare-pid", "--unshare-ipc", "--die-with-parent", "--new-session"]);
+    c.args(PAREDES.split(' '));
     c.args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
     // De los dispositivos, solo la tarjeta gráfica: ni cámara ni teclado.
     c.args(["--dev-bind-try", "/dev/dri", "/dev/dri"]);
@@ -70,7 +77,7 @@ fn caja(entorno: &[&str]) -> Command {
             c.args(["--tmpfs", vacia]);
         }
     }
-    c.env_clear().env("PATH", "/usr/bin:/bin");
+    c.env_clear().env("PATH", "/usr/bin:/bin").env(MARCA, &r.propia);
     for v in ["LANG", "XDG_RUNTIME_DIR"].iter().chain(entorno) {
         if let Some(valor) = env::var_os(v) {
             c.env(v, valor);
@@ -80,7 +87,7 @@ fn caja(entorno: &[&str]) -> Command {
 }
 
 fn caja_proton(r: &Rutas, puerta: Option<&Puerta>) -> Command {
-    let mut c = caja(&["DISPLAY", "XAUTHORITY"]);
+    let mut c = caja(r, &["DISPLAY", "XAUTHORITY"]);
     // De Steam, solo las piezas: nunca `config`, donde vive tu sesión.
     for pieza in ["linux64", "linux32", "legacycompat"] {
         ver(&mut c, r.steam.join(pieza));
@@ -104,13 +111,14 @@ fn caja_proton(r: &Rutas, puerta: Option<&Puerta>) -> Command {
         .env("SteamGameId", APP)
         .env("PROTON_USE_XALIA", "0")
         .env("DXVK_STATE_CACHE_PATH", &r.propia)
+        // Wine busca controles de juego mil veces por segundo. Un fondo no los usa.
+        .env("WINEDLLOVERRIDES", "winebus.sys,winehid.sys,wineusb.sys,winebth.sys=")
         .env("WINEDEBUG", "-all,err+all")
         .arg("--chdir")
         .arg(r.motor());
     c
 }
 
-/// La única entrada de audio a la caja es la puerta de `sonido.rs`.
 fn oir(c: &mut Command, puerta: Option<&Puerta>) {
     if let Some(p) = puerta {
         ver(c, p.enchufe());
@@ -119,8 +127,8 @@ fn oir(c: &mut Command, puerta: Option<&Puerta>) {
 }
 
 /// El video solo ve su archivo y Wayland, que no deja mirar otras ventanas.
-fn caja_video(archivo: &Path, puerta: Option<&Puerta>) -> Command {
-    let mut c = caja(&["WAYLAND_DISPLAY"]);
+fn caja_video(r: &Rutas, archivo: &Path, puerta: Option<&Puerta>) -> Command {
+    let mut c = caja(r, &["WAYLAND_DISPLAY"]);
     ver(&mut c, archivo);
     if let (Some(dir), Some(w)) = (env::var_os("XDG_RUNTIME_DIR"), env::var_os("WAYLAND_DISPLAY")) {
         ver(&mut c, Path::new(&dir).join(w));
@@ -134,8 +142,11 @@ fn caja_video(archivo: &Path, puerta: Option<&Puerta>) -> Command {
         }
     }
     oir(&mut c, puerta);
+    // OpenGL de escritorio: el de móviles no comparte memoria con el decodificador.
+    c.env("GST_GL_API", "opengl3").env("GST_GL_PLATFORM", "egl");
     c.env("HOME", "/tmp").args(["--chdir", "/tmp", "--", "gjs", "-c", include_str!("video.js")]);
-    c.arg(archivo).arg(VENTANA);
+    let (ancho, alto) = pantalla();
+    c.arg(archivo).arg(VENTANA).args([ancho.to_string(), alto.to_string()]);
     if puerta.is_some() {
         c.arg("suena");
     }
@@ -212,7 +223,6 @@ fn escena(r: &Rutas, id: &str, puerta: Option<&Puerta>) -> Result<Command, Strin
 
 pub struct Motor {
     hijo: Child,
-    /// Se cierra con el motor.
     _puerta: Option<Puerta>,
 }
 
@@ -225,7 +235,7 @@ impl Motor {
         let mut c = match (&fondo.tipo, &fondo.archivo) {
             (Tipo::Escena, _) => escena(r, &fondo.id, puerta.as_ref())?,
             (Tipo::Video, Some(archivo)) => {
-                let mut c = caja_video(archivo, puerta.as_ref());
+                let mut c = caja_video(r, archivo, puerta.as_ref());
                 c.stdin(Stdio::piped());
                 c
             }
@@ -251,40 +261,43 @@ impl Motor {
         matches!(self.hijo.try_wait(), Ok(None))
     }
 
-    /// Quieto gasta cero CPU y conserva su último cuadro. Solo el video tiene
-    /// entrada: a él se le pide; a las escenas se las congela.
+    /// Quieto gasta cero CPU y conserva su último cuadro. Al video, el único con
+    /// entrada, primero se le pide la pausa: congelado en marcha, luego correría
+    /// para alcanzar todo el tiempo perdido.
     pub fn aquietar(&mut self, r: &Rutas, si: bool) {
+        let congelar = |senal| {
+            for p in procesos(r) {
+                let _ = kill_process(p, senal);
+            }
+        };
+        if !si {
+            congelar(Signal::CONT);
+        }
         if let Some(entrada) = &mut self.hijo.stdin {
             let _ = writeln!(entrada, "{}", u8::from(!si));
-            return;
+            if si {
+                sleep(Duration::from_millis(150));
+            }
         }
-        let senal = if si { Signal::STOP } else { Signal::CONT };
-        for p in procesos(r) {
-            let _ = kill_process(p, senal);
+        if si {
+            congelar(Signal::STOP);
         }
     }
 
-    /// Al morir la caja muere todo lo de dentro: es su propio mundo de procesos.
     pub fn cerrar(mut self) {
         let _ = self.hijo.kill();
         let _ = self.hijo.wait();
     }
 }
 
-/// Los procesos de Wallpaper Engine vistos desde fuera de la caja.
 fn procesos(r: &Rutas) -> Vec<Pid> {
-    let marca = format!("STEAM_COMPAT_DATA_PATH={}", r.prefijo().display());
+    let marca = format!("{MARCA}={}", r.propia.display());
     fs::read_dir("/proc")
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| {
             let pid: i32 = e.file_name().to_str()?.parse().ok()?;
-            let orden = fs::read(e.path().join("cmdline")).ok()?;
-            let primera = orden.split(|b| *b == 0).next()?;
-            if !primera.ends_with(b"wallpaper64.exe") {
-                return None;
-            }
             let entorno = fs::read(e.path().join("environ")).ok()?;
             let es = entorno.split(|b| *b == 0).any(|v| v == marca.as_bytes());
             es.then(|| Pid::from_raw(pid)).flatten()
@@ -292,7 +305,6 @@ fn procesos(r: &Rutas) -> Vec<Pid> {
         .collect()
 }
 
-/// El modo preferido de la primera pantalla conectada.
 fn pantalla() -> (u32, u32) {
     fs::read_dir("/sys/class/drm")
         .into_iter()
@@ -312,6 +324,21 @@ fn pantalla() -> (u32, u32) {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn las_paredes_son_las_del_sello() {
+        let sello: serde_json::Value =
+            serde_json::from_str(include_str!("../docs/img/seal.json")).unwrap();
+        let trazos: Vec<f64> = sello["ring"]["ticks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t[0].as_f64().unwrap())
+            .collect();
+        let bytes: Vec<f64> =
+            PAREDES.bytes().map(|b| f64::from(b.count_ones()) / 8.0).collect();
+        assert_eq!(trazos, bytes);
+    }
 
     #[test]
     fn la_ruta_de_windows() {

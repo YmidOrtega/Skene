@@ -1,11 +1,6 @@
-// Skene, el brazo de GNOME.
-//
 // El motor (Wallpaper Engine o el de videos) dibuja en una ventana. Aquí esa ventana se vuelve
 // invisible y su imagen se pinta DENTRO del fondo de GNOME: por eso los íconos,
 // el clic derecho y la vista de actividades siguen como siempre.
-//
-// Además avisa al servicio (`skene.sock`) cuándo el fondo está tapado, para
-// que el motor se congele y no gaste nada.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -30,12 +25,32 @@ const ESPERA_MS = 700;
 const APARECER_MS = 900;
 const CALMA_MS = 250;
 const ESTRENO_MS = 4000;
+// Con menos escritorio que esto a la vista (los huecos entre ventanas en
+// mosaico), el fondo se da por tapado.
+const RENDIJA = 0.08;
+
+function destapado(area, marcos) {
+    const cortes = (ini, fin, lado) => [...new Set([ini, fin, ...marcos.flatMap(m => lado(m))
+        .map(c => Math.min(fin, Math.max(ini, c)))])].sort((a, b) => a - b);
+    const xs = cortes(area.x, area.x + area.width, m => [m.x, m.x + m.width]);
+    const ys = cortes(area.y, area.y + area.height, m => [m.y, m.y + m.height]);
+    let libre = 0;
+    for (let i = 1; i < xs.length; i++) {
+        for (let j = 1; j < ys.length; j++) {
+            if (!marcos.some(m => m.x <= xs[i - 1] && m.x + m.width >= xs[i] &&
+                m.y <= ys[j - 1] && m.y + m.height >= ys[j]))
+                libre += (xs[i] - xs[i - 1]) * (ys[j] - ys[j - 1]);
+        }
+    }
+    return libre / (area.width * area.height);
+}
 
 export default class Skene extends Extension {
     enable() {
-        this._ventana = null;      // la del motor, ya adoptada
-        this._propias = [];        // señales de esa ventana y su actor
+        this._ventana = null;
+        this._propias = [];
         this._miradas = new Map(); // ventanas recién creadas, aún sin título
+        this._seguidas = new Map(); // todas: al moverse pueden tapar el fondo
         this._copias = new Set();
         this._senales = [];
         this._relojes = new Map();
@@ -57,7 +72,10 @@ export default class Skene extends Extension {
         global.display.get_monitor_in_fullscreen = i => this._llenos().has(i);
         this._antes = '';
 
-        this._oir(global.display, 'window-created', (_d, v) => this._mirar(v));
+        this._oir(global.display, 'window-created', (_d, v) => {
+            this._mirar(v);
+            this._seguir(v);
+        });
         this._oir(global.display, 'notify::focus-window', () => this._soltarFoco());
         this._oir(global.display, 'in-fullscreen-changed', () => this._pensar());
         this._oir(global.window_manager, 'size-changed', () => this._pensar());
@@ -69,10 +87,14 @@ export default class Skene extends Extension {
         this._oir(Main.overview, 'showing', () => this._pensar());
         this._oir(Main.overview, 'hidden', () => this._pensar());
         this._oir(Main.sessionMode, 'updated', () => this._pensar());
+        if (Main.screenShield)
+            this._oir(Main.screenShield, 'active-changed', () => this._pensar());
         this._oir(Main.layoutManager, 'monitors-changed', () => this._acomodar());
 
-        for (const actor of global.get_window_actors())
+        for (const actor of global.get_window_actors()) {
             this._mirar(actor.meta_window);
+            this._seguir(actor.meta_window);
+        }
         // Rehace los fondos que ya existían, ahora con sitio para la copia.
         Main.layoutManager._updateBackgrounds();
         this._carrusel = new Carrusel(this);
@@ -95,6 +117,9 @@ export default class Skene extends Extension {
         for (const [objeto, id] of this._senales)
             objeto.disconnect(id);
         this._senales = [];
+        for (const [v, ids] of this._seguidas)
+            ids.forEach(id => v.disconnect(id));
+        this._seguidas.clear();
         for (const [v, ids] of this._miradas)
             ids.forEach(id => v.disconnect(id));
         this._miradas.clear();
@@ -122,8 +147,6 @@ export default class Skene extends Extension {
         }));
     }
 
-    // ------------------------------------------------------------- la ventana
-
     _mirar(v) {
         if (this._adoptar(v) || this._miradas.has(v))
             return;
@@ -136,6 +159,17 @@ export default class Skene extends Extension {
             v.connect('notify::wm-class', probar),
             v.connect('shown', probar),
             v.connect('unmanaged', () => this._olvidar(v)),
+        ]);
+    }
+
+    _seguir(v) {
+        this._seguidas.set(v, [
+            v.connect('size-changed', () => this._pensar()),
+            v.connect('position-changed', () => this._pensar()),
+            v.connect('unmanaged', () => {
+                this._seguidas.get(v)?.forEach(id => v.disconnect(id));
+                this._seguidas.delete(v);
+            }),
         ]);
     }
 
@@ -210,6 +244,8 @@ export default class Skene extends Extension {
         if (r.x !== m.x || r.y !== m.y)
             v.move_frame(true, m.x, m.y);
         this._esconder();
+        for (const copia of this._copias)
+            this._encajar(copia);
     }
 
     _perder(v) {
@@ -225,7 +261,6 @@ export default class Skene extends Extension {
         }
     }
 
-    // Al apagar la extensión la ventana vuelve a ser una ventana.
     _devolver() {
         const v = this._ventana;
         if (!v)
@@ -263,26 +298,35 @@ export default class Skene extends Extension {
         });
     }
 
-    // --------------------------------------------------------------- la copia
-
     _colgar(fondo) {
         const copia = new Clutter.Clone({opacity: 0, reactive: false});
-        copia.add_constraint(new Clutter.BindConstraint({
-            source: fondo,
-            coordinate: Clutter.BindCoordinate.SIZE,
-        }));
         copia.connect('destroy', () => this._copias.delete(copia));
         this._copias.add(copia);
         fondo.add_child(copia);
-        // Un fondo que nace con el motor ya pintando no necesita aparecer.
+        fondo.connect('notify::size', () => this._encajar(copia));
         if (this._ventana && !this._relojes.has('aparecer')) {
             copia.source = this._ventana.get_compositor_private();
+            this._encajar(copia);
             copia.opacity = this._asomado ? 0 : 255;
         }
     }
 
+    _encajar(copia) {
+        const fondo = this._copias.has(copia) && copia.get_parent();
+        const r = this._ventana?.get_frame_rect();
+        if (!fondo || !r?.width || !r.height)
+            return;
+        const k = Math.max(fondo.width / r.width, fondo.height / r.height);
+        const [ancho, alto] = [r.width * k, r.height * k];
+        const [x, y] = [(ancho - fondo.width) / 2, (alto - fondo.height) / 2];
+        copia.set_size(ancho, alto);
+        copia.set_position(-x, -y);
+        copia.set_clip(x, y, fondo.width, fondo.height);
+    }
+
     _mostrar(copia) {
         copia.source = this._ventana?.get_compositor_private() ?? null;
+        this._encajar(copia);
         copia.ease({
             opacity: this._asomado ? 0 : 255,
             duration: APARECER_MS,
@@ -290,9 +334,10 @@ export default class Skene extends Extension {
         });
     }
 
-    // ------------------------------------------------------------ ¿se ve algo?
-
     _pensar() {
+        // Al arrastrar llegan cientos de avisos: basta con mirar cada tanto.
+        if (this._relojes.has('pensar'))
+            return;
         this._luego('pensar', CALMA_MS, () => {
             const llenos = [...this._llenos()].sort().join();
             if (llenos !== this._antes) {
@@ -326,7 +371,6 @@ export default class Skene extends Extension {
                 v.get_window_type() !== Meta.WindowType.DESKTOP);
     }
 
-    // ¿Ese punto es escritorio? Encima de tus ventanas el fondo no se entera.
     _libre(x, y) {
         return !this._ventanas().some(v => {
             const r = v.get_frame_rect();
@@ -339,17 +383,19 @@ export default class Skene extends Extension {
     }
 
     _seVe() {
-        if (Main.sessionMode.isLocked)
+        if (Main.sessionMode.isLocked || Main.screenShield?.active)
             return false;
         if (Main.overview.visible)
             return true;
-        const tapados = new Set(this._ventanas()
+        const ventanas = this._ventanas();
+        const tapados = new Set(ventanas
             .filter(v => v.is_fullscreen() || v.is_maximized())
             .map(v => v.get_monitor()));
-        return Main.layoutManager.monitors.some(m => !tapados.has(m.index));
+        const marcos = ventanas.map(v => v.get_frame_rect());
+        return Main.layoutManager.monitors.some(m => !tapados.has(m.index) &&
+            destapado(Main.layoutManager.getWorkAreaForMonitor(m.index), marcos) > RENDIJA);
     }
 
-    // Mientras te asomas a una imagen en el carrusel, el animado se aparta.
     asomar(si) {
         if (this._asomado === si)
             return;
@@ -362,17 +408,13 @@ export default class Skene extends Extension {
         }
     }
 
-    // ------------------------------------------------------------- el servicio
-
     _decir(texto) {
         this.pedir(texto).catch(e => {
-            // Sin servicio no hay a quién avisar: se dirá en la próxima.
             this._visto = null;
             console.debug(`skene: ${e.message}`);
         });
     }
 
-    // Una línea de ida; la respuesta empieza por «bien» o «mal».
     async pedir(texto) {
         const camino = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'skene.sock']);
         const cliente = new Gio.SocketClient({timeout: 60});
