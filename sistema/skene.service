@@ -4,7 +4,7 @@ PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=%h/.cargo/bin/skene servicio
+ExecStart=%h/.local/bin/skene servicio
 Restart=on-failure
 RestartSec=5
 # El fondo nunca le gana a lo que estés haciendo.
