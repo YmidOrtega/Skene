@@ -1,0 +1,15 @@
+[Unit]
+Description=Skene: los fondos de Wallpaper Engine detrás de GNOME
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/skene servicio
+Restart=on-failure
+RestartSec=5
+# El fondo nunca le gana a lo que estés haciendo.
+Nice=10
+CPUWeight=20
+
+[Install]
+WantedBy=graphical-session.target
