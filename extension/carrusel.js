@@ -3,14 +3,24 @@
 // sigue como siempre.
 
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {miniatura} from './miniatura.js';
+
 const UUID = 'wallpapi@shalnark';
 const METODOS = ['_openOverlay', '_closeOverlay', '_rescan', '_buildSlice', '_setFocus',
     '_schedulePreview', '_cancelPreview', '_stopLoading', '_loadThumbnail', '_activate',
-    '_onKeyPress', '_showMessage'];
+    '_onKeyPress', '_showMessage', '_applyCarouselVisual', '_resliceVisual', '_cropTo',
+    '_borderFor'];
+// Las medidas de Wallpapi: así comparten miniaturas guardadas y forma.
+const [ANCHO, ALTO, MARGEN, SESGO] = [1240, 980, 6, 0.12];
+const ALTO_TARJETA = 560;
+const [CHICA, GRANDE] = [[110, 340], [310, 490]];
 const MAPAS = ['_sliceImgs', '_sliceLabels', '_sliceDims', '_pixbufs'];
 
 const llano = t => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
@@ -29,24 +39,37 @@ export class Carrusel {
     }
 
     destroy() {
+        this._fin = true;
+        this._limpiar();
         Main.extensionManager.disconnect(this._senal);
         this._soltar();
     }
 
     _limpiar() {
+        if (this._ocio)
+            GLib.source_remove(this._ocio);
+        this._ocio = 0;
         this._consulta = '';
         this._imagenes = [];
         this._vistas = new Map();
+        this._laminas = new Map();
+        this._puestas = new WeakMap();
+        this._pedidas = new Set();
         this._letrero = null;
         this._buscador = null;
     }
 
-    _enganchar() {
+    async _enganchar() {
         const w = Main.extensionManager.lookup(UUID)?.stateObj;
         if (!w || w === this._w)
             return;
         this._soltar();
-        const falta = METODOS.filter(m => typeof w[m] !== 'function');
+        const lib = await import(w.dir.get_child('lib.js').get_uri()).catch(() => ({}));
+        if (this._fin || this._w || w !== Main.extensionManager.lookup(UUID)?.stateObj)
+            return;
+        this._lib = lib;
+        const falta = [...METODOS.filter(m => typeof w[m] !== 'function'),
+            ...['thumbnailCachePath', 'shearPixbuf'].filter(f => typeof lib[f] !== 'function')];
         if (falta.length) {
             console.warn(`skene: Wallpapi cambió (falta ${falta}); sigue sin los animados`);
             return;
@@ -75,11 +98,16 @@ export class Carrusel {
         });
         cambiar('_buildSlice', (original, ruta, i) => this._tarjeta(original(ruta, i), ruta, i));
         cambiar('_loadThumbnail', (original, ruta, i) => {
-            original(ruta, i);
-            if (w._pixbufs.has(i))
-                this._vistas.set(ruta, w._pixbufs.get(i));
-            this._rotular(ruta, i);
+            if (w._theme?.kind === 'comic') {
+                original(ruta, i);
+                if (w._pixbufs.has(i))
+                    this._vistas.set(ruta, w._pixbufs.get(i));
+                this._rotular(ruta, i);
+            } else {
+                this._traer(ruta);
+            }
         });
+        cambiar('_applyCarouselVisual', (_original, i, ancho, alto) => this._dibujar(i, ancho, alto));
         cambiar('_setFocus', (original, i) => {
             original(i);
             this._titular();
@@ -197,6 +225,94 @@ export class Carrusel {
             tarjeta.add_child(marca);
         }
         return tarjeta;
+    }
+
+    async _traer(ruta) {
+        const pedidas = this._pedidas;
+        if (pedidas.has(ruta))
+            return;
+        pedidas.add(ruta);
+        let vista;
+        try {
+            const copia = Gio.File.new_for_path(this._lib.thumbnailCachePath(ruta, ANCHO, ALTO));
+            GLib.mkdir_with_parents(copia.get_parent().get_path(), 0o755);
+            vista = await miniatura(Gio.File.new_for_path(ruta), copia, ANCHO, ALTO, ALTO_TARJETA);
+        } catch (e) {
+            console.debug(`skene: sin miniatura de ${ruta}: ${e.message}`);
+            return;
+        }
+        // El carrusel pudo cerrarse o filtrarse mientras tanto.
+        const w = this._w;
+        if (pedidas !== this._pedidas || !w?._overlay)
+            return;
+        this._vistas.set(ruta, vista);
+        const i = w._items.indexOf(ruta);
+        const tarjeta = w._sliceActors[i];
+        if (!tarjeta)
+            return;
+        w._pixbufs.set(i, vista);
+        w._sliceDims.set(i, [vista.get_width(), vista.get_height()]);
+        if (tarjeta.visible)
+            w._resliceVisual(i, tarjeta.width, tarjeta.height);
+    }
+
+    _dibujar(i, ancho, alto) {
+        const w = this._w;
+        const [tarjeta, actor, vista] = [w._sliceActors[i], w._sliceImgs.get(i), w._pixbufs.get(i)];
+        if (!tarjeta || !actor)
+            return;
+        const elegida = i === w._focusIndex;
+        tarjeta.style_class = elegida ? 'wallpapi-slice wallpapi-slice-selected' : 'wallpapi-slice';
+        const clave = this._clave(i, ancho, alto, elegida);
+        if (!vista || !w._coglContext || this._puestas.get(actor) === clave)
+            return;
+        const lamina = this._lamina(i, ancho, alto, elegida);
+        if (!lamina)
+            return;
+        actor.content.set_bytes(w._coglContext, lamina.bytes, Cogl.PixelFormat.RGBA_8888,
+            lamina.ancho, lamina.alto, lamina.fila);
+        actor.set_size(lamina.ancho, lamina.alto);
+        actor.set_position(Math.round((ancho - lamina.ancho) / 2), MARGEN);
+        actor.opacity = elegida ? 255 : 170;
+        this._puestas.set(actor, clave);
+        this._adelantar();
+    }
+
+    _clave(i, ancho, alto, elegida) {
+        return `${this._w._items[i]}|${ancho}|${alto}|${elegida}`;
+    }
+
+    _lamina(i, ancho, alto, elegida) {
+        const w = this._w;
+        const clave = this._clave(i, ancho, alto, elegida);
+        let lamina = this._laminas.get(clave);
+        if (!lamina) {
+            const corte = w._cropTo(w._pixbufs.get(i), Math.max(1, ancho), Math.max(1, alto - 2 * MARGEN));
+            if (!corte)
+                return null;
+            const p = this._lib.shearPixbuf(corte, SESGO, w._borderFor(elegida));
+            lamina = {bytes: new GLib.Bytes(p.get_pixels()), ancho: p.get_width(),
+                alto: p.get_height(), fila: p.get_rowstride()};
+            this._laminas.set(clave, lamina);
+        }
+        return lamina;
+    }
+
+    // En los ratos libres deja listas las tarjetas de la próxima flecha, de a una.
+    _adelantar() {
+        this._ocio ||= GLib.idle_add(GLib.PRIORITY_LOW, () => {
+            const w = this._w;
+            const foco = w?._focusIndex;
+            const falta = !w?._overlay ? null : [
+                [foco, ...CHICA, false], [foco + 1, ...GRANDE, true], [foco - 1, ...GRANDE, true],
+                [foco + 5, ...CHICA, false], [foco - 5, ...CHICA, false],
+                [foco + 2, ...GRANDE, true], [foco - 2, ...GRANDE, true],
+            ].find(t => w._pixbufs.has(t[0]) && !this._laminas.has(this._clave(...t)));
+            if (falta && this._lamina(...falta))
+                return GLib.SOURCE_CONTINUE;
+            this._ocio = 0;
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _rotular(ruta, i) {
