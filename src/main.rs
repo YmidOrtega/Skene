@@ -1,5 +1,3 @@
-//! Skene: los fondos de Wallpaper Engine detrás de GNOME.
-//!
 //! `skene servicio` cuida el motor; todo lo demás le habla por un socket
 //! privado, incluida la extensión, que avisa cuándo el fondo se ve.
 
@@ -102,13 +100,16 @@ fn pedir(orden: &str) -> Result<String, String> {
     }
 }
 
+/// Una ventana normal tarda de uno a seis segundos.
+const PACIENCIA: Duration = Duration::from_secs(12);
+
 struct Servicio {
     rutas: Rutas,
     motor: Option<(String, Motor)>,
-    /// Lo dice la extensión: hay algo del fondo a la vista.
     visto: bool,
-    /// Lo dices tú.
     pausa: bool,
+    llego: bool,
+    turno: u32,
 }
 
 impl Servicio {
@@ -124,10 +125,21 @@ impl Servicio {
             .ok_or_else(|| format!("ya no tienes el fondo {id}"))?;
         self.cerrar();
         self.motor = Some((id.to_owned(), Motor::abrir(&self.rutas, &fondo)?));
-        // Hasta que la extensión diga otra cosa, que dibuje.
         self.visto = true;
         self.pausa = false;
+        self.llego = false;
+        self.turno += 1;
         Ok(())
+    }
+
+    /// Rara vez el motor abre y su ventana no llega a GNOME. La extensión avisa
+    /// en cuanto la tiene: si no lo hizo, se reabre, una sola vez.
+    fn vigilar(&self) {
+        let orden = format!("llego {}", self.turno);
+        thread::spawn(move || {
+            thread::sleep(PACIENCIA);
+            let _ = pedir(&orden);
+        });
     }
 
     fn cerrar(&mut self) {
@@ -151,25 +163,37 @@ impl Servicio {
         match orden.split_once(' ').unwrap_or((orden, "")) {
             ("pon", id) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {
                 self.abrir(id)?;
+                self.vigilar();
                 self.rutas.guardar(id)?;
             }
             ("quita", _) => {
                 self.cerrar();
                 self.rutas.guardar("")?;
             }
-            // La extensión se encendió: el fondo que tenías, si no está ya.
             ("hola", _) => {
                 if !self.vivo()
                     && let Some(id) = self.rutas.guardado()
                 {
                     self.abrir(&id)?;
+                    self.vigilar();
                 }
             }
-            // La extensión se apaga: nada queda suelto, pero se recuerda.
             ("adios", _) => self.cerrar(),
             ("visto", v) => {
+                self.llego = true;
                 self.visto = v == "1";
                 self.acomodar();
+            }
+            ("llego", turno) => {
+                if turno == self.turno.to_string()
+                    && !self.llego
+                    && !self.pausa
+                    && let Some((id, _)) = &self.motor
+                {
+                    let id = id.clone();
+                    eprintln!("skene: la ventana de {id} no llegó: lo reabro");
+                    self.abrir(&id)?;
+                }
             }
             ("pausa", _) => {
                 self.pausa = true;
@@ -181,16 +205,15 @@ impl Servicio {
             }
             ("sonido", v @ ("si" | "sí" | "no")) => {
                 self.rutas.sonar(v != "no")?;
-                // La puerta se abre con el motor: hay que volver a abrirlo.
                 if self.vivo()
                     && let Some((id, _)) = &self.motor
                 {
                     let id = id.clone();
                     self.abrir(&id)?;
+                    self.vigilar();
                 }
             }
             ("sonido", _) => return Err("dime `skene sonido si` o `skene sonido no`".into()),
-            // Primer renglón: el que está puesto. Luego, uno por escena.
             ("catalogo", _) => {
                 let vivo = self.vivo();
                 let puesto = self.motor.as_ref().filter(|_| vivo).map_or("", |(id, _)| id);
@@ -203,6 +226,7 @@ impl Servicio {
                     None => "sin fondo".into(),
                     Some((id, _)) if !vivo => format!("{id} se cerró: mira motor.log"),
                     Some((id, _)) if self.pausa => format!("{id} en pausa"),
+                    Some((id, _)) if !self.llego => format!("{id} abriéndose"),
                     Some((id, _)) if !self.visto => format!("{id} congelado: no se ve"),
                     Some((id, _)) => format!("{id} a la vista"),
                 });
@@ -227,11 +251,10 @@ fn servicio() -> Result<(), String> {
         return Err("ya hay un servicio andando".into());
     }
     let _ = fs::remove_file(&camino);
-    // Solo tú le hablas al socket.
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let oido = UnixListener::bind(&camino).map_err(|e| format!("no pude abrir el socket: {e}"))?;
 
-    let mut s = Servicio { rutas: Rutas::buscar()?, motor: None, visto: true, pausa: false };
+    let mut s = Servicio { rutas: Rutas::buscar()?, motor: None, visto: true, pausa: false, llego: false, turno: 0 };
     // Si la extensión aún no está (al iniciar sesión), ella saludará.
     if extension_viva()
         && let Err(e) = s.atender("hola")
@@ -245,7 +268,6 @@ fn servicio() -> Result<(), String> {
         if lector.read_line(&mut linea).is_err() {
             continue;
         }
-        // Los puntos del ratón llegan seguidos, por su propia conexión.
         if linea.trim() == "raton" {
             let _ = conexion.set_read_timeout(None);
             // Los primeros pudieron llegar pegados al saludo.
