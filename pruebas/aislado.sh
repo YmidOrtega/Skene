@@ -5,6 +5,7 @@ set -euo pipefail
 raiz=$(cd "$(dirname "$0")/.." && pwd)
 dir=$1 guion=$(realpath "$2")
 mkdir -p "$dir"/{config/glib-2.0/settings,datos/gnome-shell/extensions,estado,cache}
+rm -rf "$dir/run" # la llave de una Xwayland anterior dejaría al motor sin ventana
 mkdir -p -m 700 "$dir/run"
 ln -sfn "$raiz/extension" "$dir/datos/gnome-shell/extensions/skene@ymid"
 ln -sfn "$raiz/pruebas/ojo@skene" "$dir/datos/gnome-shell/extensions/ojo@skene"
