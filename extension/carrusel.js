@@ -377,6 +377,7 @@ export class Carrusel {
             return;
         if (escena) {
             // Al cerrar sin confirmar, Wallpapi devuelve tu imagen: queda debajo.
+            this._skene.tapar(true);
             w._closeOverlay();
             if (escena.id !== this._actual)
                 this._ordenar(`pon ${escena.id}`);
@@ -398,6 +399,7 @@ export class Carrusel {
             this._actual = '';
             Main.notifyError('Skene', e.message);
         }
+        this._skene.tapar();
         this._skene.asomar(false);
     }
 }

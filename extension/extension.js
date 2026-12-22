@@ -3,6 +3,7 @@
 // el clic derecho y la vista de actividades siguen como siempre.
 
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
@@ -23,6 +24,8 @@ const STEAM = 'steam_app_431960';
 // El motor tarda un instante en pintar su primer cuadro: antes es negro.
 const ESPERA_MS = 700;
 const APARECER_MS = 900;
+const TELON_MS = 250;
+const NEGRO = Cogl.Color.from_string('#000')[1];
 const CALMA_MS = 250;
 const ESTRENO_MS = 4000;
 // Con menos escritorio que esto a la vista (los huecos entre ventanas en
@@ -52,10 +55,18 @@ export default class Skene extends Extension {
         this._miradas = new Map(); // ventanas recién creadas, aún sin título
         this._seguidas = new Map(); // todas: al moverse pueden tapar el fondo
         this._copias = new Set();
+        this._telones = new Set();
         this._senales = [];
         this._relojes = new Map();
         this._visto = null;
         this._asomado = false;
+
+        this._elegido = Gio.File.new_for_path(
+            GLib.build_filenamev([GLib.get_user_state_dir(), 'skene', 'fondo']));
+        this._tapado = this._hayElegido();
+        this._vigia = this._elegido.monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, null);
+        this._vigia.connect('changed', () =>
+            this._luego('elegido', TELON_MS, () => this.tapar()));
 
         this._inyecciones = new InjectionManager();
         const yo = this;
@@ -126,11 +137,16 @@ export default class Skene extends Extension {
         this._miradas.clear();
         this._inyecciones.clear();
         this._inyecciones = null;
+        this._vigia.cancel();
+        this._vigia = null;
         delete global.display.get_monitor_in_fullscreen;
         this._devolver();
         for (const copia of [...this._copias])
             copia.destroy();
         this._copias.clear();
+        for (const telon of [...this._telones])
+            telon.destroy();
+        this._telones.clear();
     }
 
     _oir(objeto, senal, f) {
@@ -311,6 +327,13 @@ export default class Skene extends Extension {
     }
 
     _colgar(fondo) {
+        const telon = new Clutter.Actor({
+            background_color: NEGRO, reactive: false, opacity: this._opacidadTelon()});
+        telon.add_constraint(new Clutter.BindConstraint({
+            source: fondo, coordinate: Clutter.BindCoordinate.SIZE}));
+        telon.connect('destroy', () => this._telones.delete(telon));
+        this._telones.add(telon);
+        fondo.add_child(telon);
         const copia = new Clutter.Clone({opacity: 0, reactive: false});
         copia.connect('destroy', () => this._copias.delete(copia));
         this._copias.add(copia);
@@ -410,10 +433,41 @@ export default class Skene extends Extension {
             destapado(Main.layoutManager.getWorkAreaForMonitor(m.index), marcos) > RENDIJA);
     }
 
+    _hayElegido() {
+        try {
+            return this._elegido.load_contents(null)[1].some(b => b > 32);
+        } catch {
+            return false;
+        }
+    }
+
+    _opacidadTelon() {
+        return this._tapado && !this._asomado ? 255 : 0;
+    }
+
+    // Con un animado elegido, tu imagen de GNOME no debe verse nunca: ni al
+    // iniciar sesión ni mientras el motor cambia de uno a otro.
+    tapar(si = this._hayElegido()) {
+        if (this._tapado === si)
+            return;
+        this._tapado = si;
+        for (const telon of this._telones) {
+            telon.ease({
+                opacity: this._opacidadTelon(),
+                duration: TELON_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            });
+        }
+    }
+
     asomar(si) {
         if (this._asomado === si)
             return;
         this._asomado = si;
+        for (const telon of this._telones) {
+            telon.remove_all_transitions();
+            telon.opacity = this._opacidadTelon();
+        }
         for (const copia of this._copias) {
             if (copia.source && !this._relojes.has('aparecer')) {
                 copia.remove_all_transitions();
