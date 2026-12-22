@@ -3,7 +3,7 @@ foto() { ver "foto('$DIR/$1.png')" >/dev/null; }
 cables() { pw-link -l | awk '/^[^ ]/{n=$1} /\|/{print n $1 $2}' | grep -vE '^(parlantes|microfono)' | sort | sed -n '/FL/p' | xargs; }
 nivel() { timeout 1.5 pw-record -P '{ stream.capture.sink=true }' --target parlantes --format s16 "$DIR/n.wav" 2>/dev/null; python3 -c "
 import array,sys;d=array.array('h',open('$DIR/n.wav','rb').read()[4000:-1 or None][:200000//2*2]);print(max(map(abs,d)) if d else 'nada')"; }
-mover() { ver "(()=>{globalThis._r??=Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);_r.notify_absolute_motion(GLib.get_monotonic_time(),$1,$2)})()" >/dev/null; sleep "${3:-0.4}"; }
+mover() { ver "(()=>{globalThis._r??=(Clutter.get_default_backend?.()??global.stage.context.get_backend()).get_default_seat().create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);_r.notify_absolute_motion(GLib.get_monotonic_time(),$1,$2)})()" >/dev/null; sleep "${3:-0.4}"; }
 equis() { python3 - <<'P'
 import ctypes as C
 X=C.CDLL('libX11.so.6'); X.XOpenDisplay.restype=C.c_void_p; d=C.c_void_p(X.XOpenDisplay(None)); X.XDefaultRootWindow.restype=C.c_ulong; a,b=C.c_ulong(),C.c_ulong(); v=[C.c_int() for _ in range(4)]; m=C.c_uint()

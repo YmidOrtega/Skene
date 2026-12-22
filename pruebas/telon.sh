@@ -1,11 +1,10 @@
 # Con un animado elegido, la imagen de GNOME no debe asomar ni un cuadro.
-# Antes: en <carpeta>, wallpapi@shalnark en datos/gnome-shell/extensions, una imagen
-# magenta en papel/ (picture-uri, picture-uri-dark y `folder` de Wallpapi) y el
-# número de un animado en estado/skene/fondo.
-. <(grep -E '^(W=|tecla\(\)|escribe\(\))' "$(dirname "$0")/carrusel.sh")
+# Antes: en <carpeta>, papel/magenta.png (también en picture-uri y picture-uri-dark)
+# y en estado/skene, `imagenes` con esa carpeta y `fondo` con el número de un animado.
+. "$(dirname "$0")/teclado.sh"
 n=0
 mira() { local fin=$((SECONDS + $2)); while [ $SECONDS -lt $fin ]; do n=$((n+1)); ver "foto('$DIR/$1-$(printf %03d $n).png')" >/dev/null; done; }
-elige() { tecla "'Super_L','Shift_L','w'"; sleep 1; escribe "$1"; sleep 0.4; tecla "'Return'"; }
+elige() { atajo; enfocar "$1"; sleep 0.4; tecla "'Return'"; }
 ver 'Main.overview.hide()' >/dev/null; sleep 0.6
 mira entrar 1
 "$SKENE" servicio 2>"$DIR/serv.log" & S=$!

@@ -1,27 +1,22 @@
-# Antes: copiar wallpapi@shalnark a <carpeta>/datos/gnome-shell/extensions,
-# EXTRA=", 'wallpapi@shalnark'" y su `folder` en AJUSTES.
-W='Main.extensionManager.lookup("wallpapi@shalnark").stateObj'
-tecla() { ver "(()=>{globalThis._t??=Clutter.get_default_backend().get_default_seat().create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);const k=[$1].map(n=>Clutter['KEY_'+n]);k.forEach(x=>_t.notify_keyval(GLib.get_monotonic_time(),x,1));k.reverse().forEach(x=>_t.notify_keyval(GLib.get_monotonic_time(),x,0))})()" >/dev/null; sleep 0.12; }
-escribe() { for l in $(echo "$1" | sed 's/./& /g'); do tecla "'$l'"; done; }
-hay() { ver "(w=>({abierto:!!w._overlay,n:w._items.length,foco:skene._carrusel._letrero?.text,busca:skene._carrusel._buscador?.text,copias:[...skene._copias].map(c=>c.opacity)}))($W)"; }
-foto() { ver "foto(GLib.getenv('DIR')+'/$1.png')" >/dev/null; }
-papel() { grep -E '^picture-uri' "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile" | tr '\n' ' '; }
+# El carrusel de punta a punta. IMAGENES=<carpeta> con al menos dos imágenes.
+. "$(dirname "$0")/teclado.sh"
+mkdir -p "$DIR/estado/skene"; echo -n "$IMAGENES" > "$DIR/estado/skene/imagenes"
 ver 'Main.overview.hide()' >/dev/null
 "$SKENE" servicio 2>"$DIR/serv.log" & S=$!
 sleep 1
-tecla "'Super_L','Shift_L','w'"; sleep 1.5; echo "abre: $(hay)"; foto c1
-escribe frieren; sleep 0.6; echo "frieren: $(hay)"; foto c2
-tecla "'Escape'"; echo "Esc borra: $(hay)"
-escribe zzzq; echo "nada: $(hay)"; foto c3; tecla "'Return'"; echo "Enter sin nada: $(hay)"
-for _ in 1 2 3 4; do tecla "'BackSpace'"; done; echo "borrado: $(hay)"
-escribe frieren; tecla "'Return'"; sleep 0.3; echo "Enter: $(hay)"
-for _ in $(seq 50); do ver '!!skene?._ventana' | grep -q true && break; sleep 0.25; done; sleep 2.5
-echo "puesto: $("$SKENE" estado) | $(hay) | $(papel)"; foto c4
-tecla "'Super_L','Shift_L','w'"; sleep 1; echo "reabre en el actual: $(hay)"
-tecla "'Escape'"; tecla "'Super_L','Shift_L','w'"; sleep 0.8; escribe wallhaven; sleep 0.8; echo "asomado a imagen: $(hay)"; foto c5
-tecla "'Escape'"; tecla "'Escape'"; sleep 0.6; echo "arrepentido: $(hay) | $("$SKENE" estado) | $(papel)"
-tecla "'Super_L','Shift_L','w'"; sleep 0.8; escribe wallhaven; tecla "'Return'"; sleep 1.5; echo "imagen elegida: $(hay) | $("$SKENE" estado) | $(papel)"; foto c6
-kill $S; sleep 0.3; tecla "'Super_L','Shift_L','w'"; sleep 0.8; echo "sin servicio: $(hay)"
+atajo 1.5; echo "abre: $(hay)"; foto c1
+for _ in 1 2 3 4 5; do tecla "'Right'"; done; sleep 0.8; echo "cinco a la derecha: $(hay)"; foto c2
+tecla "'End'"; sleep 0.6; echo "al final: $(hay)"; tecla "'Home'"; sleep 0.6; echo "al principio: $(hay)"
+escribe zzzq; echo "sin filtrar: $(hay)"
+enfocar frieren; sleep 0.6; echo "frieren: $(hay)"; foto c3
+tecla "'Return'"; sleep 0.3; echo "Enter: $(hay)"
+for _ in $(seq 50); do "$SKENE" estado | grep -q 'a la vista' && break; sleep 0.25; done; sleep 1.5
+echo "puesto: $("$SKENE" estado)"; foto c4
+atajo; echo "reabre en el actual: $(hay)"; antes=$(papel)
+tecla "'Home'"; sleep 1; echo "asomado a imagen: $(hay)"; foto c5
+tecla "'Escape'"; sleep 0.5; echo "arrepentido: $(hay) $("$SKENE" estado), imagen igual: $([ "$antes" = "$(papel)" ] && echo si || echo NO)"
+atajo; tecla "'Home'"; tecla "'Return'"; sleep 1.5; echo "imagen elegida: $(hay) $("$SKENE" estado) $(papel)"; foto c6
+"$SKENE" atajo '<Super>F9'; sleep 0.6; tecla "'Super_L','F9'"; sleep 0.6; echo "otro atajo: $(hay)"; tecla "'Escape'"
+kill $S; sleep 0.3; tecla "'Super_L','F9'"; sleep 0.8; echo "sin servicio: $(hay)"; tecla "'Escape'"
 ver 'Main.extensionManager.disableExtension("skene@ymid")' >/dev/null; sleep 0.4
-echo "sin Skene: $(ver "(w=>({abierto:!!w._overlay,propios:Object.keys(w).filter(k=>typeof w[k]==='function')}))($W)")"
-tecla "'Super_L','Shift_L','w'"; sleep 0.8; echo "Wallpapi sola: $(ver "$W._items.length")"
+echo "apagada: $(ver 'global.stage.get_children().length>0')"
