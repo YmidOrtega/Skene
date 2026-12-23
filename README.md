@@ -95,6 +95,9 @@ When a wallpaper brings settings, **Personalizar** (customise) appears under its
 left and right change, Delete puts one back as its author left it. Each wallpaper remembers yours. Settings that ask
 for a file of yours are left out: the engine cannot see your files.
 
+**Buscar más**, beside the speaker, opens the Workshop in Steam. Subscribe there, and the next time you open the
+carousel it stops at the new one.
+
 Delete asks before removing a wallpaper: it cancels its Workshop subscription in Steam, which must be open, and then
 deletes the folder. Without the first step, Steam would download it again.
 
@@ -166,6 +169,7 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `iris.sh` | Opening, changing selection, pointer gestures and reduced motion |
 | `opciones.sh` | Every option in Iris, with mouse and keyboard, measuring the silence |
 | `taller.sh` | A scene's settings: live, remembered and back to the author's |
+| `buscar.sh` | The way to the Workshop, and the carousel stopping at what just arrived |
 | `eliminar.sh` | The question before deleting; with `BORRA=<id>`, it deletes that one for real |
 | `sentidos.sh` | Sound, music and mouse (needs a `ritmo.wav` with noise) |
 | `mosaico.sh` | Freezing under tiled windows |

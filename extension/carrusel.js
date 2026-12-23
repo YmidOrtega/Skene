@@ -16,6 +16,7 @@ import {Taller} from './taller.js';
 import {Recorte, negado, pintarBytes} from './versiones.js';
 
 export const ATAJO = '<Super><Shift>w';
+const WORKSHOP = 'steam://url/SteamWorkshopPage/431960';
 
 const [CHICA, GRANDE] = [{ancho: 110, alto: 340}, {ancho: 310, alto: 490}];
 const SEPARA = 12;
@@ -112,6 +113,17 @@ export class Carrusel {
                 this._ordenar('otro');
                 this.cerrar();
             },
+            buscar: () => {
+                this.cerrar();
+                Gio.AppInfo.launch_default_for_uri_async(WORKSHOP,
+                    global.create_app_launch_context(0, -1), null, (_o, r) => {
+                        try {
+                            Gio.AppInfo.launch_default_for_uri_finish(r);
+                        } catch {
+                            Main.notifyError('Skene', 'No pude abrir Steam: ¿está instalado?');
+                        }
+                    });
+            },
             ajustes: () => {
                 this.cerrar();
                 this._skene.openPreferences();
@@ -189,6 +201,13 @@ export class Carrusel {
             return {id, ruta, titulo, ajustes: Number(ajustes)};
         });
         this._ubicar(puesto);
+        // Entre cien fondos por orden alfabético, el recién bajado no se encuentra solo.
+        if (texto) {
+            const nuevo = this._items.findIndex(t => t.id && !(this._conocidos?.has(t.id) ?? true));
+            this._conocidos = new Set(this._items.map(t => t.id));
+            if (nuevo >= 0)
+                this._enfocar(nuevo);
+        }
         this._laboratorio.adelantar(this._items.map(t => t.ruta), ...this._medida());
     }
 

@@ -94,6 +94,7 @@ export class Opciones {
         sonido.set_child(icono);
         sonido.connect('clicked', () => this.silenciar());
         fila.add_child(sonido);
+        fila.add_child(boton('Buscar más', 'list-add-symbolic', this._hacer.buscar, 'skene-asa'));
         this._seguir(fila, () => {
             icono.icon_name = this._suena
                 ? 'audio-volume-high-symbolic' : 'audio-volume-muted-symbolic';
