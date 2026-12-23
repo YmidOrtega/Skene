@@ -1,4 +1,4 @@
-# Con un animado elegido, la imagen de GNOME no debe asomar ni un cuadro.
+# Con un animado a la vista, la imagen de GNOME no debe asomar ni un cuadro.
 # Antes: en <carpeta>, papel/magenta.png (también en picture-uri y picture-uri-dark)
 # y en estado/skene, `imagenes` con esa carpeta y `fondo` con el número de un animado.
 . "$(dirname "$0")/teclado.sh"
@@ -14,7 +14,7 @@ elige kohane; mira cambiar 7
 ver 'Main.overview.show()' >/dev/null; sleep 0.6; mira actividades 2; ver 'Main.overview.hide()' >/dev/null; sleep 0.6
 echo "puesto: $("$SKENE" estado)"
 elige magenta; sleep 0.6; mira imagen 2
-"$SKENE" pon 827961360 >/dev/null; sleep 0.8; mira volver 4
+"$SKENE" pon 827961360 >/dev/null; sleep 3; mira volver 4
 "$SKENE" quita >/dev/null; sleep 0.8; mira quitar 1
 kill $S
 python3 - "$DIR" <<'P'

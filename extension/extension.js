@@ -65,6 +65,7 @@ export default class Skene extends Extension {
         this._seguidas = new Map();
         this._copias = new Set();
         this._telones = new Set();
+        this._fotos = new Set();
         this._retrato = null;
         this._senales = [];
         this._relojes = new Map();
@@ -138,7 +139,10 @@ export default class Skene extends Extension {
         this._oir(Main.sessionMode, 'updated', () => this._pensar());
         if (Main.screenShield)
             this._oir(Main.screenShield, 'active-changed', () => this._pensar());
-        this._oir(Main.layoutManager, 'monitors-changed', () => this._acomodar());
+        this._oir(Main.layoutManager, 'monitors-changed', () => {
+            this._soltarFotos();
+            this._acomodar();
+        });
 
         for (const actor of global.get_window_actors()) {
             this._mirar(actor.meta_window);
@@ -182,7 +186,9 @@ export default class Skene extends Extension {
         this._interfaz = null;
         this._energia = null;
         delete global.display.get_monitor_in_fullscreen;
+        this._tapado = false;
         this._devolver();
+        this._soltarFotos();
         for (const copia of [...this._copias])
             copia.destroy();
         this._copias.clear();
@@ -262,6 +268,7 @@ export default class Skene extends Extension {
 
         this._esconder();
         this._propias = [
+            [v, v.connect('unmanaging', () => this._fotografiar())],
             [v, v.connect('unmanaged', () => this._perder(v))],
             [v, v.connect('size-changed', () => this._acomodar())],
             [v, v.connect('position-changed', () => this._acomodar())],
@@ -347,6 +354,36 @@ export default class Skene extends Extension {
             copia.opacity = 0;
             copia.source = copia.content = null;
         }
+    }
+
+    // El motor se cierra antes de abrir el siguiente: su último cuadro se queda
+    // puesto hasta que el nuevo ya dibuja.
+    _fotografiar() {
+        if (!this._tapado || !this._asomado)
+            return;
+        try {
+            const {width, height} = this._ventana.get_frame_rect();
+            const foto = new Retrato(width, height);
+            if (!foto.tomar(this._ventana.get_compositor_private()))
+                return;
+            this._soltarFotos();
+            for (const copia of this._copias) {
+                const actor = new Clutter.Actor({
+                    content: foto.contenido, x: copia.x, y: copia.y,
+                    width: copia.width, height: copia.height});
+                actor.set_clip(...copia.get_clip());
+                actor.connect('destroy', () => this._fotos.delete(actor));
+                this._fotos.add(actor);
+                copia.get_parent().insert_child_below(actor, copia);
+            }
+        } catch (e) {
+            console.debug(`skene: sin último cuadro: ${e.message}`);
+        }
+    }
+
+    _soltarFotos() {
+        for (const foto of [...this._fotos])
+            foto.destroy();
     }
 
     _devolver() {
@@ -493,6 +530,12 @@ export default class Skene extends Extension {
             opacity: 255,
             duration: APARECER_MS,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => {
+                if (copia.opacity === 255 && this._asomado) {
+                    this._soltarFotos();
+                    this.tapar();
+                }
+            },
         });
     }
 
@@ -586,7 +629,12 @@ export default class Skene extends Extension {
     tapar(si = !!this._ajuste('fondo')) {
         if (this._tapado === si)
             return;
+        // Si vienes de una imagen, se queda hasta que el animado la cubra.
+        if (si && !(this._asomado && this._ventana))
+            return;
         this._tapado = si;
+        if (!si)
+            this._soltarFotos();
         for (const telon of this._telones) {
             telon.ease({
                 opacity: si ? 255 : 0,
@@ -596,17 +644,16 @@ export default class Skene extends Extension {
         }
     }
 
-    // Elegiste otro: el de ahora deja de verse ya, sin esperar a que su motor
-    // cierre. Debajo queda el telón si viene un animado, o tu imagen si no.
-    despedir(si) {
+    // Elegiste una imagen: el animado deja de verse ya, sin esperar a que su motor
+    // cierre.
+    despedir() {
         this._despedida = this._ventana;
-        this._tapado = si;
-        for (const actor of [...this._copias, ...this._telones])
+        this._tapado = false;
+        this._soltarFotos();
+        for (const actor of [...this._copias, ...this._telones]) {
             actor.remove_all_transitions();
-        for (const copia of this._copias)
-            copia.opacity = 0;
-        for (const telon of this._telones)
-            telon.opacity = si ? 255 : 0;
+            actor.opacity = 0;
+        }
     }
 
     recibir() {

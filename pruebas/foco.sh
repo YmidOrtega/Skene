@@ -6,7 +6,7 @@ mal=0
 foco() { ver 'global.display.focus_window?.title??"nadie"'; }
 espera() { local r; for _ in $(seq 150); do r=$(ver "Boolean($2)"); [[ $r == "('true',)" ]] && { echo "bien  $1"; return; }; sleep .1; done; echo "MAL   $1 -> $r"; mal=1; }
 cambia() {
-    ver 'void (globalThis._focos=[],skene.despedir(true))' >/dev/null
+    ver 'void (globalThis._focos=[])' >/dev/null
     "$SKENE" pon "$2" >/dev/null
     espera "llega el fondo ($1)" "skene._ventana&&skene._asomado&&skene._ventana!==globalThis._vieja"
     ver 'void (globalThis._vieja=skene._ventana)' >/dev/null; sleep 1

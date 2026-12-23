@@ -108,7 +108,6 @@ export class Carrusel {
         capa.set_clip(0, 0, m.width, m.height);
         this._opciones = new Opciones({
             otro: () => {
-                this._skene.despedir(true);
                 this._ordenar('otro');
                 this.cerrar();
             },
@@ -431,10 +430,8 @@ export class Carrusel {
             this._previa.opacity = 0;
         }
         if (item.id) {
-            if (item.id !== puesto) {
-                this._skene.despedir(true);
+            if (item.id !== puesto)
                 this._ordenar(`pon ${item.id}`);
-            }
             this.cerrar();
             return;
         }
@@ -451,7 +448,7 @@ export class Carrusel {
             this._eligiendo = false;
         }
         if (puesto) {
-            this._skene.despedir(false);
+            this._skene.despedir();
             this._ordenar('quita');
         }
         if (this._capa === capa)
