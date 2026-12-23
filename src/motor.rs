@@ -1,7 +1,3 @@
-//! Los dos motores, encerrados: Wallpaper Engine bajo Proton para las escenas y
-//! GStreamer para los videos. Sin internet y sin ver tu carpeta personal: los
-//! fondos los hacen desconocidos; esta es la pared.
-
 use std::{
     env, fs,
     io::Write,
@@ -15,6 +11,7 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::{
+    ajustes::{self, Cambios},
     biblioteca::{Fondo, Tipo},
     rutas::{APP, Rutas},
     sonido::Puerta,
@@ -29,8 +26,6 @@ const PAREDES: &str =
 
 const MARCA: &str = "SKENE_CAJA";
 
-/// Un espejo de enlaces al Wallpaper Engine de Steam, con ajustes propios: así
-/// se actualiza solo y no toca los tuyos.
 fn espejo(r: &Rutas) -> Result<(), String> {
     let motor = r.motor();
     let error = |e: std::io::Error| format!("no pude preparar el motor: {e}");
@@ -126,7 +121,6 @@ fn oir(c: &mut Command, puerta: Option<&Puerta>) {
     }
 }
 
-/// El video solo ve su archivo y Wayland, que no deja mirar otras ventanas.
 fn caja_video(r: &Rutas, archivo: &Path, puerta: Option<&Puerta>) -> Command {
     let mut c = caja(r, &["WAYLAND_DISPLAY"]);
     ver(&mut c, archivo);
@@ -171,8 +165,6 @@ fn preparar(r: &Rutas) -> Result<(), String> {
 
 const CUADROS: u32 = 30;
 
-/// El motor viene a 15 cuadros por segundo: poco para seguir al ratón. Se cambia
-/// en los ajustes de Skene; los de tu Wallpaper Engine quedan como estén.
 fn ritmo(r: &Rutas) -> Result<(), String> {
     let ruta = r.motor().join("config.json");
     // La primera vez no existe: lo crea el motor, y se ajusta a la siguiente.
@@ -196,7 +188,7 @@ fn estrenar(r: &Rutas) -> Result<(), String> {
     let registro = r.prefijo().join("pfx/user.reg");
     if !registro.is_file() {
         let mut c = caja_proton(r, None);
-        c.arg("--").arg(r.proton.join("proton")).args(["run", "c:\\windows\\system32\\hostname.exe"]);
+        c.arg("--").arg(r.proton.join("proton")).args(["run", "c:\\windows\\system32\\rundll32.exe"]);
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         c.status().map_err(|e| format!("no pude abrir la caja (bwrap): {e}"))?;
     }
@@ -209,38 +201,92 @@ fn estrenar(r: &Rutas) -> Result<(), String> {
     Ok(())
 }
 
-fn escena(r: &Rutas, id: &str, puerta: Option<&Puerta>) -> Result<Command, String> {
+/// Wine escapa las comillas de sus argumentos y el motor recibiría un JSON roto; desde
+/// un `.bat` le llega intacto. La entrada solo avisa de que hay uno nuevo.
+const MANDO: &str = r#"exec 3<&0; proton=$1; shift
+while read -r _ <&3; do
+    while read -r -t 0.02 _ <&3; do :; done
+    for b in relevo ajuste; do
+        mv "../$b.bat" "../$b.ya.bat" 2>/dev/null && "$proton" runinprefix cmd /c "..\\$b.ya.bat"
+    done
+done &
+"$proton" run "$@" &
+wait $!"#;
+
+fn guion(r: &Rutas, nombre: &str, orden: &str) -> std::io::Result<()> {
+    let nuevo = r.propia.join(format!("{nombre}.nuevo"));
+    fs::write(&nuevo, format!("@wallpaper64.exe -control {orden}\r\n"))?;
+    fs::rename(nuevo, r.propia.join(format!("{nombre}.bat")))
+}
+
+fn olvidar_guiones(r: &Rutas) {
+    for nombre in ["relevo.bat", "ajuste.bat"] {
+        let _ = fs::remove_file(r.propia.join(nombre));
+    }
+}
+
+pub fn cayo(r: &Rutas) -> bool {
+    let volcados = fs::read_dir(r.motor()).into_iter().flatten().flatten().map(|e| e.path());
+    volcados
+        .filter(|v| v.extension().is_some_and(|x| x == "mdmp"))
+        .filter(|v| fs::remove_file(v).is_ok())
+        .count()
+        > 0
+}
+
+fn escena(
+    r: &Rutas,
+    id: &str,
+    puerta: Option<&Puerta>,
+    cambiado: Option<&str>,
+) -> Result<Command, String> {
     preparar(r)?;
     estrenar(r)?;
     let (ancho, alto) = pantalla();
     let mut c = caja_proton(r, puerta);
-    c.arg("--").arg(r.proton.join("proton")).arg("run").arg(r.motor().join("wallpaper64.exe"));
-    c.args(["-control", "openWallpaper", "-file"]);
-    c.arg(a_windows(&r.taller.join(id).join("project.json")));
-    c.args(["-playInWindow", VENTANA, "-borderless"]);
+    let proyecto = r.taller.join(id).join("project.json");
+    if let Some(mio) = cambiado {
+        let copia = r.propia.join("project.json");
+        fs::write(&copia, mio).map_err(|e| format!("no pude escribir los ajustes: {e}"))?;
+        c.arg("--ro-bind").arg(copia).arg(&proyecto);
+    }
+    c.args(["--", "bash", "-c", MANDO, "skene"]).arg(r.proton.join("proton"));
+    c.arg(r.motor().join("wallpaper64.exe")).args(["-control", "openWallpaper", "-file"]);
+    c.arg(a_windows(&proyecto)).args(["-playInWindow", VENTANA, "-borderless"]);
     c.args(["-width", &ancho.to_string(), "-height", &alto.to_string()]);
-    c.stdin(Stdio::null());
     Ok(c)
 }
 
 pub struct Motor {
     hijo: Child,
+    video: bool,
+    listo: bool,
+    debe: bool,
+    tocados: Cambios,
     puerta: Option<Puerta>,
+    /// El fondo cuyo `project.json` quedó tapado por una copia al abrir la caja.
+    atado: Option<String>,
+    relevos: u8,
 }
 
+/// Cada escena le deja algo de memoria al motor: unos 6 MB.
+const RELEVOS: u8 = 20;
+
 impl Motor {
-    pub fn abrir(r: &Rutas, fondo: &Fondo, audio: bool) -> Result<Self, String> {
-        // Muda o no, una escena necesita la puerta para bailar con tu música.
+    pub fn abrir(
+        r: &Rutas,
+        fondo: &Fondo,
+        audio: bool,
+        cambiado: Option<&str>,
+    ) -> Result<Self, String> {
+        olvidar_guiones(r);
+        cayo(r);
         let puerta = (audio && (r.suena() || fondo.tipo == Tipo::Escena))
             .then(|| Puerta::abrir(r, r.suena()))
             .flatten();
         let mut c = match (&fondo.tipo, &fondo.archivo) {
-            (Tipo::Escena, _) => escena(r, &fondo.id, puerta.as_ref())?,
-            (Tipo::Video, Some(archivo)) => {
-                let mut c = caja_video(r, archivo, puerta.as_ref());
-                c.stdin(Stdio::piped());
-                c
-            }
+            (Tipo::Escena, _) => escena(r, &fondo.id, puerta.as_ref(), cambiado)?,
+            (Tipo::Video, Some(archivo)) => caja_video(r, archivo, puerta.as_ref()),
             (Tipo::Video, None) => return Err(format!("a «{}» le falta su video", fondo.titulo)),
             (Tipo::Web, _) => {
                 return Err(format!(
@@ -254,12 +300,49 @@ impl Motor {
         let registro = fs::File::create(r.propia.join("motor.log"))
             .map_err(|e| format!("no pude abrir el registro: {e}"))?;
         let copia = registro.try_clone().map_err(|e| e.to_string())?;
-        c.stdout(registro).stderr(copia);
+        c.stdin(Stdio::piped()).stdout(registro).stderr(copia);
         let hijo = c.spawn().map_err(|e| format!("no pude abrir la caja (bwrap): {e}"))?;
-        Ok(Self { hijo, puerta })
+        Ok(Self {
+            hijo,
+            video: fondo.tipo == Tipo::Video,
+            listo: false,
+            debe: false,
+            tocados: Cambios::new(),
+            puerta,
+            atado: cambiado.map(|_| fondo.id.clone()),
+            relevos: 0,
+        })
     }
 
-    /// `false` si para eso hay que reabrir el fondo.
+    /// Cambia de escena sin cerrar el motor: abrir otro congela a GNOME mientras la
+    /// tarjeta gráfica desmonta uno y monta el siguiente.
+    pub fn relevar(&mut self, r: &Rutas, id: &str) -> bool {
+        let proyecto = a_windows(&r.taller.join(id).join("project.json"));
+        if self.video
+            || self.puerta.is_none()
+            || self.relevos == RELEVOS
+            || self.atado.as_deref() == Some(id)
+            || !proyecto.is_ascii()
+            || proyecto.contains('%')
+        {
+            return false;
+        }
+        let (ancho, alto) = pantalla();
+        olvidar_guiones(r);
+        let orden = format!(
+            "openWallpaper -file \"{proyecto}\" -playInWindow {VENTANA} -borderless \
+             -width {ancho} -height {alto}"
+        );
+        if guion(r, "relevo", &orden).is_err() {
+            return false;
+        }
+        self.relevos += 1;
+        self.tocados.clear();
+        self.debe = true;
+        self.aquietar(r, false);
+        !self.debe
+    }
+
     pub fn sonar(&self, si: bool) -> bool {
         self.puerta.as_ref().map_or(!si, |p| p.sonar(si))
     }
@@ -268,9 +351,30 @@ impl Motor {
         matches!(self.hijo.try_wait(), Ok(None))
     }
 
-    /// Quieto gasta cero CPU y conserva su último cuadro. Al video, el único con
-    /// entrada, primero se le pide la pausa: congelado en marcha, luego correría
-    /// para alcanzar todo el tiempo perdido.
+    /// Cada orden repite todo lo tocado desde que abrió: de varias seguidas basta la
+    /// última. Sin ventana aún, abriría otro motor; congelado, espera a que siga.
+    pub fn ajustar(&mut self, r: &Rutas, cambios: Cambios) -> Result<(), String> {
+        self.tocados.extend(cambios);
+        let orden = format!(
+            "applyProperties -location {VENTANA} -properties RAW~({})~END",
+            ajustes::texto(&self.tocados)
+        );
+        guion(r, "ajuste", &orden).map_err(|e| format!("no pude escribir los ajustes: {e}"))?;
+        self.debe = true;
+        self.pagar();
+        Ok(())
+    }
+
+    fn pagar(&mut self) {
+        if let (true, false, true, Some(entrada)) =
+            (self.listo, self.video, self.debe, &mut self.hijo.stdin)
+        {
+            self.debe = writeln!(entrada).is_err();
+        }
+    }
+
+    /// Al video primero se le pide la pausa: congelado en marcha, luego correría para
+    /// alcanzar todo el tiempo perdido.
     pub fn aquietar(&mut self, r: &Rutas, si: bool) {
         let congelar = |senal| {
             for p in procesos(r) {
@@ -280,7 +384,7 @@ impl Motor {
         if !si {
             congelar(Signal::CONT);
         }
-        if let Some(entrada) = &mut self.hijo.stdin {
+        if let (true, Some(entrada)) = (self.video, &mut self.hijo.stdin) {
             let _ = writeln!(entrada, "{}", u8::from(!si));
             if si {
                 sleep(Duration::from_millis(150));
@@ -289,6 +393,8 @@ impl Motor {
         if si {
             congelar(Signal::STOP);
         }
+        self.listo = !si;
+        self.pagar();
     }
 
     /// La caja muere con quien la abrió, pero solo desde que alcanza a pedirlo:

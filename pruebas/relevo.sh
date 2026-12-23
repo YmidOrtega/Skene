@@ -1,9 +1,10 @@
-# Al elegir, el fondo que tenías no vuelve a verse ni un cuadro.
+# Al elegir una imagen, el fondo que tenías no vuelve a verse ni un cuadro. Hacia un
+# animado se queda a propósito hasta que el nuevo dibuja: eso lo mira cambio.sh.
 # IMAGENES=<carpeta con rojo.png y verde.png, lisas>. Los animados no llevan ni rojo
 # ni verde puros en la esquina que se mira.
 . "$(dirname "$0")/teclado.sh"
 mkdir -p "$DIR/estado/skene"; printf %s "$IMAGENES" > "$DIR/estado/skene/imagenes"
-A=${ANIMADO:-827961360} B=${OTRO:-899497344}
+A=${ANIMADO:-827961360}
 for k in picture-uri picture-uri-dark; do gsettings set org.gnome.desktop.background $k "file://$IMAGENES/rojo.png"; done
 # En cada cuadro: qué tanto queda del carrusel, cuánto se ve la copia de la ventana
 # vieja y el color real en una esquina libre de tarjetas.
@@ -32,8 +33,5 @@ P
 ver 'Main.overview.hide()' >/dev/null; "$SKENE" servicio 2>"$DIR/serv.log" & S=$!; sleep 1
 elegir verde imagen-a-imagen .9 rojo
 elegir rojo de-prisa .02 verde
-elegir "$A" imagen-a-animado .9 rojo
-elegir "$B" animado-a-animado .9 animado
-sleep 1; elegir verde animado-a-imagen .9 animado
-elegir "$A" imagen-a-animado-otra-vez .02 verde
+"$SKENE" pon "$A" >/dev/null; sleep 5; elegir verde animado-a-imagen .9 animado
 "$SKENE" quita; kill $S

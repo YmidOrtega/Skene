@@ -3,6 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::ajustes;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tipo {
     Escena,
@@ -38,6 +40,7 @@ pub struct Fondo {
     pub tipo: Tipo,
     pub vista: Option<PathBuf>,
     pub archivo: Option<PathBuf>,
+    pub ajustes: usize,
 }
 
 /// Los títulos los escriben desconocidos: sin saltos ni caracteres de control.
@@ -62,13 +65,17 @@ pub fn uno(carpeta: &Path) -> Option<Fondo> {
     if !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let texto = fs::read_to_string(carpeta.join("project.json")).ok()?;
-    let json: serde_json::Value =
-        serde_json::from_str(texto.trim_start_matches('\u{feff}')).ok()?;
+    let json = ajustes::proyecto(carpeta)?;
     let campo = |c: &str| json.get(c).and_then(|v| v.as_str()).unwrap_or_default();
+    let tipo = Tipo::de(campo("type"));
     Some(Fondo {
         titulo: limpio(campo("title")),
-        tipo: Tipo::de(campo("type")),
+        ajustes: if tipo == Tipo::Escena {
+            ajustes::cuantos(&json)
+        } else {
+            0
+        },
+        tipo,
         vista: dentro(carpeta, campo("preview")),
         archivo: dentro(carpeta, campo("file")),
         id,
@@ -91,12 +98,13 @@ impl Fondo {
     }
 }
 
-/// Lo que lee el carrusel: id, miniatura y título, separados por tabulador.
 pub fn catalogo(fondos: &[Fondo]) -> String {
     fondos
         .iter()
         .filter(|f| f.se_puede())
-        .filter_map(|f| Some(format!("\n{}\t{}\t{}", f.id, f.vista.as_ref()?.to_str()?, f.titulo)))
+        .filter_map(|f| {
+            Some(format!("\n{}\t{}\t{}\t{}", f.id, f.vista.as_ref()?.to_str()?, f.titulo, f.ajustes))
+        })
         .collect()
 }
 
@@ -143,7 +151,10 @@ mod pruebas {
     use super::*;
 
     fn f(id: &str, titulo: &str) -> Fondo {
-        Fondo { id: id.into(), titulo: titulo.into(), tipo: Tipo::Escena, vista: None, archivo: None }
+        Fondo {
+            id: id.into(), titulo: titulo.into(), tipo: Tipo::Escena, vista: None, archivo: None,
+            ajustes: 0,
+        }
     }
 
     #[test]
@@ -173,7 +184,7 @@ mod pruebas {
     fn el_catalogo_trae_lo_que_se_puede_poner() {
         let con = |id: &str, tipo| Fondo { vista: Some("/x/a.jpg".into()), tipo, ..f(id, "T") };
         let v = [con("1", Tipo::Escena), con("2", Tipo::Video), con("4", Tipo::Web), f("3", "sin")];
-        assert_eq!(catalogo(&v), "\n1\t/x/a.jpg\tT\n2\t/x/a.jpg\tT");
+        assert_eq!(catalogo(&v), "\n1\t/x/a.jpg\tT\t0\n2\t/x/a.jpg\tT\t0");
     }
 
     #[test]

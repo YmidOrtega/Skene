@@ -1,7 +1,3 @@
-// El motor (Wallpaper Engine o el de videos) dibuja en una ventana. Aquí esa ventana se vuelve
-// invisible y su imagen se pinta DENTRO del fondo de GNOME: por eso los íconos,
-// el clic derecho y la vista de actividades siguen como siempre.
-
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -28,8 +24,7 @@ const TELON_MS = 250;
 const RELEVO_MS = 1500;
 const CALMA_MS = 250;
 const ESTRENO_MS = 4000;
-// Con menos escritorio que esto a la vista (los huecos entre ventanas en
-// mosaico), el fondo se da por tapado.
+const SIN_FOCO_MS = 250;
 const RENDIJA = 0.08;
 
 function destapado(area, marcos) {
@@ -64,10 +59,13 @@ export default class Skene extends Extension {
         this._seguidas = new Map();
         this._copias = new Set();
         this._telones = new Set();
+        this._fotos = new Set();
         this._retrato = null;
         this._senales = [];
         this._relojes = new Map();
         this._visto = null;
+        this._foco = global.display.focus_window;
+        this._sinFoco = 0;
 
         this._estado = Gio.File.new_for_path(
             GLib.build_filenamev([GLib.get_user_state_dir(), 'skene']));
@@ -80,25 +78,22 @@ export default class Skene extends Extension {
                 this._carrusel.atajo(this._ajuste('atajo') || ATAJO);
             }));
         } catch (e) {
-            // El sistema los reparte contados: sin él, los ajustes esperan al próximo inicio.
             console.warn(`skene: sin vigía de ajustes: ${e.message}`);
         }
 
         this._interfaz = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
-        this._oir(this._interfaz, 'changed::enable-animations', () => this._pensar());
+        this._oir(this._interfaz, 'changed::enable-animations', () => this.pensar());
         this._energia = Gio.PowerProfileMonitor.dup_default();
-        this._oir(this._energia, 'notify::power-saver-enabled', () => this._pensar());
+        this._oir(this._energia, 'notify::power-saver-enabled', () => this.pensar());
 
         this._inyecciones = new InjectionManager();
         const yo = this;
         this._inyecciones.overrideMethod(Background.BackgroundManager.prototype,
             '_createBackgroundActor', original => function (...args) {
                 const actor = original.apply(this, args);
-                yo._colgar(actor);
+                yo.colgar(actor);
                 return actor;
             });
-        // GNOME funde la imagen nueva sobre la vieja durante un segundo. Si acabas de
-        // elegir, la vieja ya no pinta nada: se cambia de golpe, detrás del carrusel.
         this._inyecciones.overrideMethod(Background.BackgroundManager.prototype,
             '_swapBackgroundActor', original => function () {
                 const vieja = this.backgroundActor;
@@ -113,7 +108,7 @@ export default class Skene extends Extension {
 
         // Mutter da por «pantalla completa» a toda ventana que mide lo mismo que
         // el monitor. Sin esto se esconde la barra y Caffeine no deja dormir.
-        // Como Mutter ya no ve cambios, los anuncia `_pensar`.
+        // Como Mutter ya no ve cambios, los anuncia `pensar`.
         global.display.get_monitor_in_fullscreen = i => this._llenos().has(i);
         this._antes = '';
 
@@ -122,19 +117,23 @@ export default class Skene extends Extension {
             this._seguir(v);
         });
         this._oir(global.display, 'notify::focus-window', () => this._soltarFoco());
-        this._oir(global.display, 'in-fullscreen-changed', () => this._pensar());
-        this._oir(global.window_manager, 'size-changed', () => this._pensar());
-        this._oir(global.window_manager, 'minimize', () => this._pensar());
-        this._oir(global.window_manager, 'unminimize', () => this._pensar());
-        this._oir(global.window_manager, 'map', () => this._pensar());
-        this._oir(global.window_manager, 'destroy', () => this._pensar());
-        this._oir(global.workspace_manager, 'active-workspace-changed', () => this._pensar());
-        this._oir(Main.overview, 'showing', () => this._pensar());
-        this._oir(Main.overview, 'hidden', () => this._pensar());
-        this._oir(Main.sessionMode, 'updated', () => this._pensar());
+        this._oir(global.display, 'in-fullscreen-changed', () => this.pensar());
+        this._oir(global.window_manager, 'size-changed', () => this.pensar());
+        this._oir(global.window_manager, 'minimize', () => this.pensar());
+        this._oir(global.window_manager, 'unminimize', () => this.pensar());
+        this._oir(global.window_manager, 'map', () => this.pensar());
+        this._oir(global.window_manager, 'destroy', () => this.pensar());
+        this._oir(global.workspace_manager, 'active-workspace-changed', () => this.pensar());
+        this._oir(global.workspace_manager, 'showing-desktop-changed', () => this.pensar());
+        this._oir(Main.overview, 'showing', () => this.pensar());
+        this._oir(Main.overview, 'hidden', () => this.pensar());
+        this._oir(Main.sessionMode, 'updated', () => this.pensar());
         if (Main.screenShield)
-            this._oir(Main.screenShield, 'active-changed', () => this._pensar());
-        this._oir(Main.layoutManager, 'monitors-changed', () => this._acomodar());
+            this._oir(Main.screenShield, 'active-changed', () => this.pensar());
+        this._oir(Main.layoutManager, 'monitors-changed', () => {
+            this._soltarFotos();
+            this._acomodar();
+        });
 
         for (const actor of global.get_window_actors()) {
             this._mirar(actor.meta_window);
@@ -169,6 +168,7 @@ export default class Skene extends Extension {
         for (const [v, ids] of this._miradas)
             ids.forEach(id => v.disconnect(id));
         this._miradas.clear();
+        this._foco = null;
         this._alRelevar = null;
         this._inyecciones.clear();
         this._inyecciones = null;
@@ -177,7 +177,9 @@ export default class Skene extends Extension {
         this._interfaz = null;
         this._energia = null;
         delete global.display.get_monitor_in_fullscreen;
+        this._tapado = false;
         this._devolver();
+        this._soltarFotos();
         for (const copia of [...this._copias])
             copia.destroy();
         this._copias.clear();
@@ -207,10 +209,10 @@ export default class Skene extends Extension {
     }
 
     _mirar(v) {
-        if (this._adoptar(v) || this._miradas.has(v))
+        if (this._adoptar(v) || this._culpar(v) || this._miradas.has(v))
             return;
         const probar = () => {
-            if (this._adoptar(v))
+            if (this._adoptar(v) || this._culpar(v))
                 this._olvidar(v);
         };
         this._miradas.set(v, [
@@ -223,13 +225,21 @@ export default class Skene extends Extension {
 
     _seguir(v) {
         this._seguidas.set(v, [
-            v.connect('size-changed', () => this._pensar()),
-            v.connect('position-changed', () => this._pensar()),
+            v.connect('size-changed', () => this.pensar()),
+            v.connect('position-changed', () => this.pensar()),
             v.connect('unmanaged', () => {
                 this._seguidas.get(v)?.forEach(id => v.disconnect(id));
                 this._seguidas.delete(v);
             }),
         ]);
+    }
+
+    // También puede ser el Wallpaper Engine abierto desde Steam: el servicio lo distingue.
+    _culpar(v) {
+        if (v.get_wm_class() !== STEAM || v.get_title() !== 'Error')
+            return false;
+        pedir('cayo').catch(e => Main.notifyError('Skene', e.message));
+        return true;
     }
 
     _olvidar(v) {
@@ -240,18 +250,23 @@ export default class Skene extends Extension {
     _adoptar(v) {
         const actor = v.get_compositor_private();
         const clase = v.get_wm_class();
-        // Los videos se reconocen por la clase; las escenas, por el título.
         if (!actor || (clase !== NOMBRE && !videoSinClase(v, NOMBRE) &&
             (clase !== STEAM || v.get_title() !== NOMBRE)))
             return false;
         if (this._ventana === v)
             return true;
         this._devolver();
+        // GNOME suelta el foco un instante antes de que nazca una ventana: solo si
+        // llevaba rato suelto es que no lo tenía nadie.
+        if (!global.display.focus_window &&
+            GLib.get_monotonic_time() / 1000 - this._sinFoco > SIN_FOCO_MS)
+            this._foco = null;
         this._ventana = v;
         this._nacio = GLib.get_monotonic_time() / 1000;
 
         this._esconder();
         this._propias = [
+            [v, v.connect('unmanaging', () => this._fotografiar())],
             [v, v.connect('unmanaged', () => this._perder(v))],
             [v, v.connect('size-changed', () => this._acomodar())],
             [v, v.connect('position-changed', () => this._acomodar())],
@@ -282,7 +297,7 @@ export default class Skene extends Extension {
             copia.opacity = 1;
         }
         this._visto = null;
-        this._pensar();
+        this.pensar();
         global.display.emit('in-fullscreen-changed');
         return true;
     }
@@ -339,6 +354,34 @@ export default class Skene extends Extension {
         }
     }
 
+    _fotografiar() {
+        if (!this._tapado || !this._asomado)
+            return;
+        try {
+            const {width, height} = this._ventana.get_frame_rect();
+            const foto = new Retrato(width, height);
+            if (!foto.tomar(this._ventana.get_compositor_private()))
+                return;
+            this._soltarFotos();
+            for (const copia of this._copias) {
+                const actor = new Clutter.Actor({
+                    content: foto.contenido, x: copia.x, y: copia.y,
+                    width: copia.width, height: copia.height});
+                actor.set_clip(...copia.get_clip());
+                actor.connect('destroy', () => this._fotos.delete(actor));
+                this._fotos.add(actor);
+                copia.get_parent().insert_child_below(actor, copia);
+            }
+        } catch (e) {
+            console.debug(`skene: sin último cuadro: ${e.message}`);
+        }
+    }
+
+    _soltarFotos() {
+        for (const foto of [...this._fotos])
+            foto.destroy();
+    }
+
     _devolver() {
         const v = this._ventana;
         if (!v)
@@ -360,15 +403,25 @@ export default class Skene extends Extension {
     }
 
     _soltarFoco() {
-        if (!this._ventana || global.display.focus_window !== this._ventana)
+        const foco = global.display.focus_window;
+        if (!this._ventana || foco !== this._ventana) {
+            if (foco)
+                this._foco = foco;
+            else
+                this._sinFoco = GLib.get_monotonic_time() / 1000;
             return;
+        }
         this._luego('foco', 0, () => {
             if (!this._ventana || global.display.focus_window !== this._ventana)
                 return;
             const hora = global.display.get_current_time_roundtrip();
             const espacio = global.workspace_manager.get_active_workspace();
-            const otra = global.display.get_tab_list(Meta.TabList.NORMAL, espacio)
-                .find(w => w !== this._ventana && !w.minimized);
+            const sirve = w => w !== this._ventana && !w.minimized &&
+                w.located_on_workspace(espacio) && w.showing_on_its_workspace();
+            const vive = this._foco && this._seguidas.has(this._foco);
+            const otra = !this._foco || (vive && sirve(this._foco))
+                ? this._foco
+                : global.display.get_tab_list(Meta.TabList.NORMAL, espacio).find(sirve);
             if (otra)
                 otra.focus(hora);
             else
@@ -376,18 +429,16 @@ export default class Skene extends Extension {
         });
     }
 
-    // Otras extensiones (Blur my Shell en Actividades y el dock) tienen sus
-    // propios fondos, a veces de antes de que Skene llegara.
     _vestir(actor) {
         if (actor instanceof Meta.BackgroundActor) {
             if (!actor.get_children().some(a => this._copias.has(a)))
-                this._colgar(actor);
+                this.colgar(actor);
             return;
         }
         actor.get_children().forEach(a => this._vestir(a));
     }
 
-    _colgar(fondo) {
+    colgar(fondo) {
         const telon = new St.Widget({
             style: 'background-color: #000;', opacity: this._tapado ? 255 : 0});
         telon.add_constraint(new Clutter.BindConstraint({
@@ -470,11 +521,16 @@ export default class Skene extends Extension {
             opacity: 255,
             duration: APARECER_MS,
             mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            onStopped: () => {
+                if (copia.opacity === 255 && this._asomado) {
+                    this._soltarFotos();
+                    this.tapar();
+                }
+            },
         });
     }
 
-    _pensar() {
-        // Al arrastrar llegan cientos de avisos: basta con mirar cada tanto.
+    pensar() {
         if (this._relojes.has('pensar'))
             return;
         this._luego('pensar', CALMA_MS, () => {
@@ -493,11 +549,10 @@ export default class Skene extends Extension {
             // Congelado antes de su primer cuadro, se quedaría en negro.
             const falta = this._nacio + ESTRENO_MS - GLib.get_monotonic_time() / 1000;
             if (visto !== '1' && falta > 0) {
-                this._luego('estreno', falta, () => this._pensar());
+                this._luego('estreno', falta, () => this.pensar());
                 return;
             }
             this._visto = visto;
-            // Los videos son de Wayland y no miran el ratón.
             this._raton.seguir(visto === '1' &&
                 this._ventana.get_client_type() === Meta.WindowClientType.X11);
             this._decir(`visto ${visto}`);
@@ -508,7 +563,7 @@ export default class Skene extends Extension {
     // los íconos (DING) viven en una maximizada y transparente.
     _ventanas() {
         return global.workspace_manager.get_active_workspace().list_windows()
-            .filter(v => v !== this._ventana && !v.minimized &&
+            .filter(v => v !== this._ventana && !v.minimized && v.showing_on_its_workspace() &&
                 v.get_window_type() !== Meta.WindowType.DESKTOP);
     }
 
@@ -524,6 +579,8 @@ export default class Skene extends Extension {
     }
 
     _comoSeVe() {
+        if (this._carrusel.afinando && !Main.sessionMode.isLocked)
+            return '1';
         if (!this._seVe())
             return this._llenos().size ? 'lleno' : '0';
         const calma = !this._interfaz.get_boolean('enable-animations') ||
@@ -558,12 +615,14 @@ export default class Skene extends Extension {
         return this._ajuste('fondo');
     }
 
-    // Con un animado elegido, tu imagen de GNOME no debe verse nunca: ni al
-    // iniciar sesión ni mientras el motor cambia de uno a otro.
     tapar(si = !!this._ajuste('fondo')) {
         if (this._tapado === si)
             return;
+        if (si && !(this._asomado && this._ventana))
+            return;
         this._tapado = si;
+        if (!si)
+            this._soltarFotos();
         for (const telon of this._telones) {
             telon.ease({
                 opacity: si ? 255 : 0,
@@ -573,17 +632,14 @@ export default class Skene extends Extension {
         }
     }
 
-    // Elegiste otro: el de ahora deja de verse ya, sin esperar a que su motor
-    // cierre. Debajo queda el telón si viene un animado, o tu imagen si no.
-    despedir(si) {
+    despedir() {
         this._despedida = this._ventana;
-        this._tapado = si;
-        for (const actor of [...this._copias, ...this._telones])
+        this._tapado = false;
+        this._soltarFotos();
+        for (const actor of [...this._copias, ...this._telones]) {
             actor.remove_all_transitions();
-        for (const copia of this._copias)
-            copia.opacity = 0;
-        for (const telon of this._telones)
-            telon.opacity = si ? 255 : 0;
+            actor.opacity = 0;
+        }
     }
 
     recibir() {

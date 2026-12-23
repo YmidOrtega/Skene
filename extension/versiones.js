@@ -1,5 +1,3 @@
-// Lo que cambia entre GNOME 45 y 51. Se pregunta por la función, no por el número.
-
 import Clutter from 'gi://Clutter';
 import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
@@ -11,7 +9,6 @@ import St from 'gi://St';
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 import {WorkspaceThumbnail} from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 
-// GNOME 51 cambió Shell.GLSLEffect por Clutter.ShaderEffect.
 export const Recorte = GObject.registerClass({GTypeName: 'SkeneRecorte'}, Shell.GLSLEffect
     ? class Recorte extends Shell.GLSLEffect {
         vfunc_build_pipeline() {

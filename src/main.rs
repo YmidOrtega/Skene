@@ -1,11 +1,10 @@
-//! `skene servicio` cuida el motor; todo lo demás le habla por un socket
-//! privado, incluida la extensión, que avisa cuándo el fondo se ve.
-
+mod ajustes;
 mod biblioteca;
 mod motor;
 mod raton;
 mod rutas;
 mod sonido;
+mod steam;
 mod turno;
 
 use std::{
@@ -17,8 +16,11 @@ use std::{
     time::Duration,
 };
 
+use ajustes::Cambios;
+use biblioteca::Tipo;
 use motor::Motor;
 use rutas::{Rutas, enchufe};
+use serde_json::Value;
 use turno::{Baraja, Rota, Vista};
 
 const AYUDA: &str = "\
@@ -33,6 +35,7 @@ skene: los fondos de Wallpaper Engine, detrás de GNOME
   skene sonido si | no     el del fondo; tu música lo mueve igual
   skene imagenes <carpeta> de dónde salen tus imágenes del carrusel
   skene atajo <teclas>     el del carrusel: '<Super><Shift>w'
+  skene elimina <id>       cancela su suscripción en Steam y lo borra
   skene estado             qué hace ahora
   skene servicio           lo que arranca systemd";
 
@@ -46,14 +49,13 @@ fn main() -> ExitCode {
         Some(o @ ("quita" | "pausa" | "sigue" | "estado")) => pedir(o),
         Some("imagenes") => imagenes(&resto),
         Some("falta") => Ok(Rutas::buscar().falta().unwrap_or_default().to_owned()),
-        Some(o @ ("sonido" | "rota" | "otro" | "atajo")) => pedir(&format!("{o} {resto}")),
+        Some(o @ ("sonido" | "rota" | "otro" | "atajo" | "elimina")) => pedir(&format!("{o} {resto}")),
         None | Some("ayuda" | "--help" | "-h") => Ok(AYUDA.to_owned()),
         Some(otra) => Err(format!("no conozco «{otra}»\n\n{AYUDA}")),
     };
     match salida {
         Ok(texto) => {
             if !texto.is_empty() {
-                // Un `| head` que cierra antes no es un error.
                 let _ = writeln!(std::io::stdout(), "{texto}");
             }
             ExitCode::SUCCESS
@@ -94,7 +96,6 @@ fn pon(consulta: &str) -> Result<String, String> {
     }
 }
 
-/// La ruta se completa aquí: el servicio no sabe en qué carpeta estás.
 fn imagenes(carpeta: &str) -> Result<String, String> {
     let ruta = match carpeta {
         "" => String::new(),
@@ -121,8 +122,8 @@ fn pedir(orden: &str) -> Result<String, String> {
     }
 }
 
-/// Una ventana normal tarda de uno a seis segundos.
 const PACIENCIA: Duration = Duration::from_secs(12);
+const RELEVO: Duration = Duration::from_secs(4);
 
 struct Servicio {
     rutas: Rutas,
@@ -130,6 +131,7 @@ struct Servicio {
     vista: Vista,
     pausa: bool,
     llego: bool,
+    previo: Option<String>,
     turno: u32,
     estrenado: bool,
     // Cada plazo tiene su número: los avisos de plazos viejos no cuentan.
@@ -166,8 +168,28 @@ impl Servicio {
         }
         let fondo = biblioteca::uno(&self.rutas.taller.join(id))
             .ok_or_else(|| format!("ya no tienes el fondo {id}"))?;
+        let cambiado = self
+            .ajustes_de(id)
+            .ok()
+            .filter(|(_, c)| !c.is_empty())
+            .map(|(p, c)| ajustes::puestos(p, c).to_string());
+        if audio && self.llego && cambiado.is_none() && fondo.tipo == Tipo::Escena && self.vivo()
+            && let Some((puesto, motor)) = &mut self.motor
+            && puesto != id
+            && motor.relevar(&self.rutas, id)
+        {
+            id.clone_into(puesto);
+            self.pausa = false;
+            self.estrenado = self.vista.se_ve();
+            self.turno += 1;
+            avisar(RELEVO, format!("reposa {}", self.turno));
+            return Ok(());
+        }
         self.cerrar();
-        self.motor = Some((id.to_owned(), Motor::abrir(&self.rutas, &fondo, audio)?));
+        self.motor = Some((
+            id.to_owned(),
+            Motor::abrir(&self.rutas, &fondo, audio, cambiado.as_deref())?,
+        ));
         self.vista = Vista::Libre;
         self.pausa = false;
         self.llego = false;
@@ -176,17 +198,103 @@ impl Servicio {
         Ok(())
     }
 
-    /// Rara vez el motor abre y su ventana no llega a GNOME. La extensión avisa
-    /// en cuanto la tiene: si no lo hizo, se reabre, una sola vez.
+    /// Primero la suscripción: con ella viva, Steam volvería a bajarlo.
+    fn eliminar(&mut self, id: &str) -> Result<(), String> {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("dime el número del fondo: `skene lista`".into());
+        }
+        let carpeta = self.rutas.taller.join(id);
+        if !carpeta.is_dir() {
+            return Err(format!("ya no tienes el fondo {id}"));
+        }
+        steam::cancelar(&self.rutas.steam, id)?;
+        if self.motor.as_ref().is_some_and(|(puesto, _)| puesto == id) {
+            self.quitar()?;
+        }
+        self.rutas.escribir(&format!("ajustes/{id}"), "")?;
+        fs::remove_dir_all(carpeta).map_err(|e| format!("cancelado, pero no pude borrarlo: {e}"))
+    }
+
+    fn quitar(&mut self) -> Result<(), String> {
+        self.cerrar();
+        self.contar(Duration::ZERO);
+        self.rutas.guardar("")
+    }
+
+    fn ajustes_de(&self, id: &str) -> Result<(Value, Cambios), String> {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("dime el número del fondo".into());
+        }
+        let proyecto = ajustes::proyecto(&self.rutas.taller.join(id))
+            .ok_or_else(|| format!("ya no tienes el fondo {id}"))?;
+        let guardado = self
+            .rutas
+            .leer(&format!("ajustes/{id}"))
+            .unwrap_or_default();
+        let cambios = ajustes::vigentes(&proyecto, &guardado);
+        Ok((proyecto, cambios))
+    }
+
+    fn cambiar(&mut self, texto: &str) -> Result<(), String> {
+        let (id, resto) = texto.split_once(' ').unwrap_or((texto, ""));
+        let (proyecto, mut cambios) = self.ajustes_de(id)?;
+        let tocados = if resto.is_empty() {
+            ajustes::normales(&proyecto, &std::mem::take(&mut cambios))
+        } else {
+            let (clave, valor) = resto.split_once(' ').ok_or("falta el valor")?;
+            let valor: Value = serde_json::from_str(valor).map_err(|_| "no entiendo ese valor")?;
+            ajustes::cambiar(&proyecto, &mut cambios, clave, valor.clone())?;
+            Cambios::from_iter([(clave.to_owned(), valor)])
+        };
+        let texto = if cambios.is_empty() {
+            String::new()
+        } else {
+            Value::Object(cambios.clone()).to_string()
+        };
+        self.rutas.escribir(&format!("ajustes/{id}"), &texto)?;
+        if let Some((puesto, motor)) = &mut self.motor
+            && puesto == id
+        {
+            motor.ajustar(&self.rutas, tocados)?;
+        }
+        Ok(())
+    }
+
     fn vigilar(&self) {
         avisar(PACIENCIA, format!("llego {}", self.turno));
     }
 
     fn poner(&mut self, id: &str) -> Result<(), String> {
+        let previo = self.motor.as_ref().map(|(p, _)| p.clone()).filter(|p| p != id);
         self.abrir(id)?;
+        self.previo = previo;
         self.vigilar();
         self.contar(Duration::ZERO);
         self.rutas.guardar(id)
+    }
+
+    fn caidos(&self) -> String {
+        self.rutas.leer("caidos").unwrap_or_default()
+    }
+
+    fn caer(&mut self) -> Result<(), String> {
+        if !motor::cayo(&self.rutas) {
+            return Ok(());
+        }
+        let Some((id, _)) = &self.motor else { return Ok(()) };
+        let id = id.clone();
+        let titulo =
+            biblioteca::uno(&self.rutas.taller.join(&id)).map_or_else(|| id.clone(), |f| f.titulo);
+        let caidos = self.caidos();
+        if !caidos.split_whitespace().any(|c| c == id) {
+            self.rutas.escribir("caidos", format!("{caidos} {id}").trim())?;
+        }
+        self.cerrar();
+        if !self.previo.take().is_some_and(|p| self.poner(&p).is_ok()) {
+            self.quitar()?;
+        }
+        self.previo = None;
+        Err(format!("«{titulo}» tumba a Wallpaper Engine: volví a lo que tenías"))
     }
 
     fn rota(&self) -> Option<Rota> {
@@ -204,7 +312,9 @@ impl Servicio {
     }
 
     fn otro(&mut self, palabras: &str) -> Result<String, String> {
-        let fondos = biblioteca::leer(&self.rutas.taller);
+        let caidos = self.caidos();
+        let mut fondos = biblioteca::leer(&self.rutas.taller);
+        fondos.retain(|f| !caidos.split_whitespace().any(|c| c == f.id));
         let puesto = self.motor.as_ref().map(|(id, _)| id.as_str());
         let elegido = self
             .baraja
@@ -246,11 +356,8 @@ impl Servicio {
             ("pon", id) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {
                 self.poner(id)?;
             }
-            ("quita", _) => {
-                self.cerrar();
-                self.contar(Duration::ZERO);
-                self.rutas.guardar("")?;
-            }
+            ("quita", _) => self.quitar()?,
+            ("elimina", id) => self.eliminar(id)?,
             ("hola", _) => {
                 if !self.vivo()
                     && let Some(id) = self.rutas.guardado()
@@ -261,6 +368,12 @@ impl Servicio {
                 }
             }
             ("adios", _) => self.cerrar(),
+            ("cayo", _) => self.caer()?,
+            ("reposa", turno) => {
+                if turno == self.turno.to_string() {
+                    self.acomodar();
+                }
+            }
             ("visto", v) => {
                 self.llego = true;
                 self.vista = Vista::de(v);
@@ -326,7 +439,6 @@ impl Servicio {
                     self.abrir(&id)?;
                     self.vigilar();
                 }
-                // Un fondo recién abierto quizá no había empezado a sonar.
                 if v == "no" {
                     avisar(Duration::from_secs(3), "callado".into());
                 }
@@ -358,6 +470,16 @@ impl Servicio {
                     self.rutas.falta().unwrap_or_default(),
                 ));
             }
+            ("propiedades", id) => {
+                let (proyecto, cambios) = self.ajustes_de(id)?;
+                return Ok(ajustes::panel(
+                    &proyecto,
+                    &cambios,
+                    &self.rutas.motor().join("locale/ui_es-es.json"),
+                )
+                .to_string());
+            }
+            ("cambia", texto) => self.cambiar(texto)?,
             ("estado", _) => {
                 let vivo = self.vivo();
                 return Ok(match &self.motor {
@@ -404,13 +526,13 @@ fn servicio() -> Result<(), String> {
         vista: Vista::Libre,
         pausa: false,
         llego: false,
+        previo: None,
         turno: 0,
         estrenado: false,
         plazo: 0,
         toca: false,
         baraja: Baraja::default(),
     };
-    // Si la extensión aún no está (al iniciar sesión), ella saludará.
     if extension_viva()
         && let Err(e) = s.atender("hola")
     {
@@ -425,7 +547,6 @@ fn servicio() -> Result<(), String> {
         }
         if linea.trim() == "raton" {
             let _ = conexion.set_read_timeout(None);
-            // Los primeros pudieron llegar pegados al saludo.
             let ya = Cursor::new(lector.buffer().to_vec());
             thread::spawn(move || raton::seguir(BufReader::new(ya.chain(conexion))));
             continue;

@@ -1,7 +1,3 @@
-// Cuenta al servicio dónde va el cursor mientras pasa por el escritorio, para
-// las escenas que lo siguen. Con el cursor quieto no hace nada, y en movimiento
-// solo oye un aviso por cuadro, por rápido que sea tu ratón.
-
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -66,7 +62,6 @@ export class Raton {
             this._conexion ??= this._llamar();
             this._conexion.send(new TextEncoder().encode(`${Math.round(x)} ${Math.round(y)}\n`), null);
         } catch (e) {
-            // Si va lento se salta el punto; si se cayó, el próximo reintenta.
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.WOULD_BLOCK))
                 this._colgar();
         }

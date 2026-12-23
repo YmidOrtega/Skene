@@ -39,5 +39,6 @@ exec dbus-run-session -- bash -c '
   export DISPLAY=$(ver "GLib.getenv(\"DISPLAY\")" | grep -o ":[0-9]*") XAUTHORITY=$(ls "$XDG_RUNTIME_DIR"/.mutter-Xwaylandauth* 2>/dev/null | head -1)
   bash "$GUION" || true
   pkill -P $$ -x skene || true
-  pkill -P $A || true
-  kill $G; wait $G 2>/dev/null || true'
+  # GNOME Shell antes que el audio: si lo pierde primero, a veces se cae al cerrarse (libgvc).
+  kill $G; wait $G 2>/dev/null || true
+  pkill -P $A || true'

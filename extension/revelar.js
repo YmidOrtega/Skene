@@ -1,5 +1,3 @@
-// Corre aparte, no dentro de GNOME: abrir una imagen grande ahí lo hace tropezar,
-// y las miniaturas de los animados las hacen desconocidos.
 // Recibe `ruta ancho alto destino` separados por tabulador y deja en el destino los
 // píxeles crudos, RGB, recortados al centro. Contesta el destino, o `mal destino`.
 // Sin destino es un encargo sin afán: va de a dos y termina aunque nadie espere.
@@ -48,7 +46,6 @@ async function revelar([ruta, ancho, alto, destino]) {
     } else {
         imagen.copy_area(x, y, ancho, alto, lienzo, 0, 0);
     }
-    // Con un nombre provisional: nadie lee una a medio escribir.
     const archivo = Gio.File.new_for_path(destino);
     archivo.replace_contents(lienzo.get_pixels(), null, false,
         Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null);

@@ -23,6 +23,8 @@ In Greek theatre, the *skené* stood behind the actors: it was where the scenery
 - **It plays and dances, but cannot hear you.** It has its own audio door: it hears what your speakers play, and
   if it asks for the microphone it gets that same sound.
 - **It follows the mouse** while you cross the desktop.
+- **Its own settings, over the real thing.** Many scenes bring controls: colours, particles, a clock. Move one and the
+  wallpaper changes behind the panel as you do. Steam's copy is never touched.
 - **It changes behind your back.** Set a timer and the next wallpaper waits until a window covers the desktop: you
   come back to a new one and never see the switch. If you keep looking, it gives you five more minutes. It never
   spends one you have not seen, nor interrupts a full screen.
@@ -94,6 +96,16 @@ Iris, the eye above the carousel, goes into orbit when the selection changes; dr
 hand. **Click it, or the word under it, for the options** (or press F2): change on a timer, sound, pause, another at
 random. The speaker beside it silences the wallpaper at once, and so does the M key.
 
+When a wallpaper brings settings, **Personalizar** (customise) appears under its title; E opens it too. Up and down move,
+left and right change, Delete puts one back as its author left it. Each wallpaper remembers yours. Settings that ask
+for a file of yours are left out: the engine cannot see your files.
+
+**Buscar más**, beside the speaker, opens the Workshop in Steam. Subscribe there, and the next time you open the
+carousel it stops at the new one.
+
+Delete asks before removing a wallpaper: it cancels its Workshop subscription in Steam, which must be open, and then
+deletes the folder. Without the first step, Steam would download it again.
+
 Your own pictures share the row with the animated ones. The pictures folder, the shortcut and the words that filter
 the timer are one step further, in the Extensions app. With animations turned off or power saver on, wallpapers and
 Iris hold still.
@@ -108,6 +120,7 @@ skene rota 2h pjsk         # a new one every 2 hours, only among those that say 
 skene rota no              # stop changing
 skene pausa | sigue        # pause, resume
 skene quita | estado       # remove, status
+skene elimina 827148653    # unsubscribe and delete one, by number
 skene sonido si | no       # its own sound; your music moves it either way
 ```
 
@@ -128,7 +141,10 @@ still have the carousel for your pictures.
 
 ## What it does not do
 
-- **Start scenes at once.** Wallpaper Engine takes two to three seconds to load one; meanwhile you see black.
+- **Start the first scene at once.** Wallpaper Engine takes two to three seconds to open. From then on, scenes change
+  inside the same engine, in about one.
+- **Scenes with an H.264 video inside.** Proton ships without that decoder and the engine crashes. Skene closes it,
+  brings back what you had and leaves that one out of the shuffle. Plain video wallpapers are fine.
 - **Web wallpapers.** They usually download code from the internet, and the sandbox has none.
 - **Clicks on scenes.** The desktop keeps them for your icons.
 - **One wallpaper per monitor.** The same picture repeats on all of them.
@@ -160,10 +176,14 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `carrusel.sh` | The carousel, with a virtual keyboard |
 | `iris.sh` | Opening, changing selection, pointer gestures and reduced motion |
 | `opciones.sh` | Every option in Iris, with mouse and keyboard, measuring the silence |
+| `taller.sh` | A scene's settings: live, remembered and back to the author's |
+| `buscar.sh` | The way to the Workshop, and the carousel stopping at what just arrived |
+| `eliminar.sh` | The question before deleting; with `BORRA=<id>`, it deletes that one for real |
 | `sentidos.sh` | Sound, music and mouse (needs a `ritmo.wav` with noise) |
 | `mosaico.sh` | Freezing under tiled windows |
 | `telon.sh` | Your GNOME picture never showing through |
 | `relevo.sh` | The previous wallpaper never flashing back, frame by frame |
+| `mismo.sh` | Changing scenes in the same engine without freezing GNOME, and recovering when one crashes it |
 | `apertura.sh` | Shortcut to every card on screen, in milliseconds |
 | `sostenida.sh` | An arrow held through the whole library without a slow frame |
 | `rota.sh` | The timer, behind your back (needs `--features prisa`) |

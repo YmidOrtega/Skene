@@ -7,11 +7,11 @@ const PLAZOS = [['', 'Nunca'], ['15m', '15 min'], ['30m', '30 min'],
     ['1h', '1 hora'], ['3h', '3 horas'], ['1d', '1 día']];
 
 // Sirve en todos los GNOME: St.BoxLayout cambió `vertical` por `orientation`.
-const caja = (orientation, spacing, props = {}) => new St.Widget({
+export const caja = (orientation, spacing, props = {}) => new St.Widget({
     layout_manager: new Clutter.BoxLayout({orientation, spacing}), ...props});
 const {HORIZONTAL, VERTICAL} = Clutter.Orientation;
 
-function boton(texto, icono, accion, estilo = 'skene-boton') {
+export function boton(texto, icono, accion, estilo = 'skene-boton') {
     const b = new St.Button({style_class: estilo, can_focus: true, reactive: true,
         track_hover: true, accessible_name: texto});
     const dentro = caja(HORIZONTAL, 8);
@@ -25,7 +25,6 @@ function boton(texto, icono, accion, estilo = 'skene-boton') {
 }
 
 export class Opciones {
-    // `hacer`: ajustes() abre la ventana de GNOME, otro() cierra y pone otro.
     constructor(hacer) {
         this._hacer = hacer;
         this._hay = null;
@@ -73,6 +72,10 @@ export class Opciones {
         pintar();
     }
 
+    get enPausa() {
+        return this._hay?.pausa === 'si';
+    }
+
     get _suena() {
         return this._hay?.sonido !== 'no';
     }
@@ -91,6 +94,7 @@ export class Opciones {
         sonido.set_child(icono);
         sonido.connect('clicked', () => this.silenciar());
         fila.add_child(sonido);
+        fila.add_child(boton('Buscar más', 'list-add-symbolic', this._hacer.buscar, 'skene-asa'));
         this._seguir(fila, () => {
             icono.icon_name = this._suena
                 ? 'audio-volume-high-symbolic' : 'audio-volume-muted-symbolic';

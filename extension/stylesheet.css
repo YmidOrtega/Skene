@@ -90,3 +90,90 @@
   color: #c6b2be;
   font-size: 11pt;
 }
+
+.skene-taller {
+  background-color: rgba(9, 7, 17, .86);
+  border: 1px solid rgba(255, 198, 199, .24);
+  border-radius: 24px;
+  padding: 22px;
+}
+
+.skene-grupo {
+  color: #ffabb9;
+  font-weight: bold;
+  padding: 16px 10px 4px;
+}
+
+.skene-renglon {
+  color: #fff3eb;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.skene-renglon:hover {
+  background-color: rgba(255, 208, 214, .09);
+}
+
+.skene-renglon:focus {
+  border-color: #ffffff;
+}
+
+.skene-tocado {
+  color: #ffc27a;
+}
+
+.skene-valor {
+  color: #ffabb9;
+}
+
+.skene-llave {
+  width: 40px;
+  height: 23px;
+  border-radius: 12px;
+  background-color: rgba(255, 208, 214, .22);
+}
+
+.skene-llave:checked {
+  background-color: #b5305a;
+}
+
+.skene-bola {
+  width: 17px;
+  height: 17px;
+  border-radius: 9px;
+  background-color: #fff3eb;
+}
+
+.skene-riel {
+  height: 16px;
+  color: #fff3eb;
+  -barlevel-height: 4px;
+  -barlevel-background-color: rgba(255, 208, 214, .22);
+  -barlevel-active-background-color: #b5305a;
+  -slider-handle-radius: 7px;
+}
+
+.skene-muestra {
+  width: 40px;
+  height: 23px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 243, 235, .5);
+}
+
+.skene-mezcla {
+  padding-left: 14px;
+}
+
+.skene-entrada {
+  color: #fff3eb;
+  background-color: rgba(255, 208, 214, .09);
+  border: 1px solid rgba(255, 198, 199, .24);
+  border-radius: 12px;
+  padding: 7px 12px;
+}
+
+.skene-entrada:focus {
+  border-color: #ffffff;
+}

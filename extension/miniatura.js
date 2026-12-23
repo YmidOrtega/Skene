@@ -1,7 +1,3 @@
-// Las imágenes del carrusel, ya en píxeles: GNOME solo las lee y las sube a la
-// gráfica. Las que faltan las hace `revelar.js`, un proceso que vive mientras el
-// carrusel está abierto. Las chicas quedan guardadas para la próxima.
-
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
@@ -72,8 +68,6 @@ export class Laboratorio {
         });
     }
 
-    // Las que aún no has visto se hacen aparte y sin afán, aunque cierres el
-    // carrusel: así recorrerlo entero no espera a ninguna.
     adelantar(rutas, ancho, alto) {
         const encargo = rutas.map(r => `${r}\t${ancho}\t${alto}\n`).join('');
         if (!encargo || encargo === adelantado)
