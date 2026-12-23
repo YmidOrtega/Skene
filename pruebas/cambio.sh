@@ -1,7 +1,7 @@
 # Entre un fondo y otro nunca se ve negro ni la imagen de GNOME (aquí, magenta), y
 # con Super+D el fondo sigue vivo. FONDOS=<dos escenas y un video de la biblioteca>
 . "$(dirname "$0")/teclado.sh"
-read -r UNA OTRA VIDEO <<<"${FONDOS:-3299228616 3031680243 1498197700}"
+read -r UNA OTRA VIDEO <<<"${FONDOS:-3299228616 3031680243 899497344}"
 mal=0
 # Las fotos llegan cada tanto; esto mira cada cuadro que pinta GNOME.
 VIGILA='void (globalThis._ojo&&global.stage.disconnect(_ojo),globalThis._cuadros=0,globalThis._huecos=0,globalThis._ojo=global.stage.connect("after-paint",()=>{_cuadros++;if(skene._tapado&&!skene._fotos.size&&![...skene._copias].some(c=>c.opacity===255&&(c.source||c.content)))_huecos++}))'
