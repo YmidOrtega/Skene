@@ -1,0 +1,97 @@
+//! Las dos decisiones que Skene toma solo: cuándo cambia el fondo y cuál sale.
+//! Cada cláusula está demostrada: vale para cualquier entrada, no solo en las
+//! pruebas.
+
+#![targets("x86_64-linux")]
+
+ghost { from native.List use get_elem? as en };
+
+/// ¿Cambia ya? Los tiempos van en milisegundos; `lleva` es lo que lleva puesto.
+#[total]
+pub fn cambia(
+    lleva: u64,
+    cada: u64,
+    gracia: u64,
+    tapado: bool,
+    se_ve: bool,
+    pausa: bool,
+    estrenado: bool,
+) -> bool
+    ensures nunca_antes { result ≡ true → cada ≤ lleva }
+    ensures si_lo_miras_espera { result ≡ true → tapado ≡ false → cada + gracia ≤ lleva }
+    ensures nunca_a_pantalla_completa { result ≡ true → tapado ≡ false → se_ve ≡ true }
+    ensures nunca_en_pausa { result ≡ true → pausa ≡ false }
+    ensures nunca_sin_verlo { result ≡ true → estrenado ≡ true }
+    ensures tapado_no_espera {
+        cada ≤ lleva → tapado ≡ true → pausa ≡ false → estrenado ≡ true → result ≡ true
+    }
+{
+    if lleva < cada || pausa || !estrenado {
+        return false;
+    }
+    if tapado {
+        return true;
+    }
+    se_ve && lleva - cada >= gracia
+}
+
+/// Cuántos sirven.
+#[total]
+fn cuantos(sirven: &[bool]) -> usize
+    ensures { result ≡ specs.cuenta sirven.now }
+    ensures caben { result ≤ length sirven.now }
+{
+    let mut n = 0;
+    let mut i = 0;
+    while i < sirven.len() {
+        if sirven[i] {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// Dónde está el que sirve número `n`, contando desde cero.
+#[total]
+fn enesimo(sirven: &[bool], n: usize) -> usize
+    requires { n < specs.cuenta sirven.now }
+    ensures { en sirven.now result ≡ Some true }
+{
+    let mut faltan = n;
+    let mut i = 0;
+    while i < sirven.len() {
+        if sirven[i] {
+            if faltan == 0 {
+                return i;
+            }
+            faltan -= 1;
+        }
+        i += 1;
+    }
+    i
+}
+
+/// Uno al azar de los que no han salido; si ya salieron todos, de los que hay.
+#[total]
+pub fn elegir(frescos: &[bool], todos: &[bool], azar: u64) -> Option<usize>
+    ensures siempre_uno_que_sirve {
+        (i : ℕ) → result ≡ Some i → (en frescos.now i ≡ Some true) ⊎ (en todos.now i ≡ Some true)
+    }
+    ensures no_repite_si_quedan {
+        (i : ℕ) → result ≡ Some i → 0 < specs.cuenta frescos.now → en frescos.now i ≡ Some true
+    }
+    ensures solo_se_rinde_sin_nada {
+        result ≡ None → (specs.cuenta frescos.now ≡ 0) × (specs.cuenta todos.now ≡ 0)
+    }
+{
+    let n = cuantos(frescos);
+    if n > 0 {
+        return Some(enesimo(frescos, (azar % n as u64) as usize));
+    }
+    let n = cuantos(todos);
+    if n > 0 {
+        return Some(enesimo(todos, (azar % n as u64) as usize));
+    }
+    None
+}
