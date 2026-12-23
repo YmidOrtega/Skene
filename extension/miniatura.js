@@ -5,10 +5,18 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
+import {ATRIBUTO, nombre} from './nombre.js';
+
 Gio._promisify(Gio.File.prototype, 'query_info_async');
 Gio._promisify(Gio.File.prototype, 'load_bytes_async');
 
 const CARPETA = GLib.build_filenamev([GLib.get_user_cache_dir(), 'skene']);
+
+let adelantado = '';
+
+const lanzar = tubos => Gio.Subprocess.new(['nice', '-n', '19', 'gjs', '-m',
+    Gio.File.new_for_uri(import.meta.url).get_parent().get_child('revelar.js').get_path(),
+    CARPETA], tubos);
 
 const leer = async (archivo, ancho, alto) => {
     const [bytes] = await archivo.load_bytes_async(null);
@@ -33,10 +41,9 @@ export class Laboratorio {
 
     async chica(ruta, ancho, alto) {
         const ficha = await Gio.File.new_for_path(ruta)
-            .query_info_async('time::modified', 0, GLib.PRIORITY_DEFAULT, null);
-        const nombre = GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256,
-            `${ruta}|${ficha.get_attribute_uint64('time::modified')}|${ancho}x${alto}`, -1);
-        const copia = Gio.File.new_for_path(GLib.build_filenamev([CARPETA, nombre]));
+            .query_info_async(ATRIBUTO, 0, GLib.PRIORITY_DEFAULT, null);
+        const copia = Gio.File.new_for_path(
+            GLib.build_filenamev([CARPETA, nombre(ruta, ficha, ancho, alto)]));
         try {
             return await leer(copia, ancho, alto);
         } catch {
@@ -65,10 +72,19 @@ export class Laboratorio {
         });
     }
 
+    // Las que aún no has visto se hacen aparte y sin afán, aunque cierres el
+    // carrusel: así recorrerlo entero no espera a ninguna.
+    adelantar(rutas, ancho, alto) {
+        const encargo = rutas.map(r => `${r}\t${ancho}\t${alto}\n`).join('');
+        if (!encargo || encargo === adelantado)
+            return;
+        adelantado = encargo;
+        lanzar(Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_SILENCE |
+            Gio.SubprocessFlags.STDERR_SILENCE).communicate_utf8_async(encargo, null, null);
+    }
+
     _abrir() {
-        const guion = Gio.File.new_for_uri(import.meta.url).get_parent().get_child('revelar.js');
-        const proceso = Gio.Subprocess.new(['gjs', '-m', guion.get_path(), CARPETA],
-            Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE |
+        const proceso = lanzar(Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE |
             Gio.SubprocessFlags.STDERR_SILENCE);
         const salida = new Gio.DataInputStream({base_stream: proceso.get_stdout_pipe()});
         const oir = () => salida.read_line_async(GLib.PRIORITY_DEFAULT, null, (o, r) => {

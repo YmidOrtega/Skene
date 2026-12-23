@@ -1,10 +1,12 @@
-// Iris vive en el selector. No observa el escritorio ni necesita el servicio.
 import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+import {Recorte} from './versiones.js';
 
 const TAU = 2 * Math.PI;
 const ahora = () => GLib.get_monotonic_time() / 1e6;
@@ -42,74 +44,62 @@ function luz(c, x, y, r, color, alfa) {
     c.fill();
 }
 
-function cielo(c, w, h, t, mx, my, pulso, color) {
-    c.save();
-    c.scale(1, .48);
-    luz(c, mx * 18, 0, h * .98, rosa, .21);
-    c.restore();
-    for (const [u, v, z] of estrellas) {
-        const borde = Math.sin(Math.PI * u) * Math.sin(Math.PI * v);
-        const brillo = borde * (.58 + .38 * Math.sin(7 * u + t * (1 + z)));
-        const x = (u - .5) * w + z * mx * 19;
-        const y = (v - .5) * h + z * my * 12;
-        if (z > .90)
-            luz(c, x, y, 7, color, brillo * .42);
-        disco(c, x, y, .45 + z * 1.18, z > .6 ? color : hielo, brillo);
-    }
-    if (pulso > 0) {
-        for (let i = 0; i < 24; i++) {
-            const a = i * TAU / 24 + pulso * .7;
-            const r = (1 - pulso) * (80 + 88 * azar(i)) + 30;
-            disco(c, r * Math.cos(a), r * Math.sin(a) * .52, pulso * 1.5, hielo, pulso);
+const INCLINA = -.28;
+const grados = a => a * 180 / Math.PI;
+
+function lamina(ancho, alto, pintar) {
+    const area = new St.DrawingArea({width: ancho, height: alto});
+    area.set_pivot_point(.5, .5);
+    area.connect('repaint', () => {
+        const c = area.get_context();
+        try {
+            c.translate(ancho / 2, alto / 2);
+            pintar(c);
+        } finally {
+            c.$dispose();
         }
-    }
+    });
+    return area;
 }
 
-// Diafragma de ocho hojas entre dos arcos de luz. La selección viaja por el sello.
-function ojo(c, t, apertura, mx, my, color, foco, total, pulso) {
-    luz(c, 0, 0, 69, rosa, .36 + pulso * .4);
-    c.save();
-    c.rotate(-.28);
+const Marea = GObject.registerClass({GTypeName: 'SkeneMarea'},
+class Marea extends Recorte {
+    receta() {
+        return ['uniform float t;',
+            `vec2 p = cogl_tex_coord_in[0].xy - 0.5;
+             cogl_color_out *= 0.48 + 0.30 * cos(atan(p.x, -p.y) - ${INCLINA.toFixed(2)} - t);`];
+    }
+});
+
+// Las estrellas laten por grupos: parecida distancia, parecido compás.
+const GRUPOS = Array.from({length: 9}, (_, i) => ({
+    lejos: (i % 3 + .5) / 3, fase: (Math.floor(i / 3) + .5) * TAU / 3, suyas: []}));
+for (const estrella of estrellas) {
+    const [u, , z] = estrella;
+    GRUPOS[Math.floor(z * 3) + 3 * Math.floor((7 * u % TAU) / TAU * 3)].suyas.push(estrella);
+}
+
+function sello(c) {
+    c.rotate(INCLINA);
+    c.setLineWidth(.82);
     for (let i = 0; i < SELLO.length; i++) {
-        const a = TAU * i / SELLO.length;
-        c.setSourceRGBA(...(i < 13 ? rosa : hielo), .48 + .30 * Math.cos(a - t));
-        c.setLineWidth(.82);
+        c.setSourceRGBA(...(i < 13 ? rosa : hielo), 1);
         c.moveTo(0, -47);
         c.lineTo(0, -47 - Number(SELLO[i]));
         c.stroke();
         c.rotate(TAU / SELLO.length);
     }
-    if (total) {
-        const a = TAU * foco / total - Math.PI / 2;
-        aro(c, 45, 1.2, color, .9, a - .20, a + .20);
-        disco(c, 49 * Math.cos(a), 49 * Math.sin(a), 2.2, hielo);
-    }
-    // La órbita pasa primero detrás y después delante de las hojas.
-    const orbita = frente => {
-        c.save();
-        c.scale(1, .22);
-        const a = frente ? 0 : Math.PI;
-        aro(c, 74, 4, rosa, .22, a, a + Math.PI);
-        aro(c, 74, 1.4, color, .96, a, a + Math.PI);
-        aro(c, 81, .8, hielo, .42, a, a + Math.PI);
-        c.restore();
-        for (let i = 0; i < Math.min(12, total); i++) {
-            const ang = (i * TAU / Math.min(12, total) + t * .56) % TAU;
-            if ((ang < Math.PI) !== frente)
-                continue;
-            const x = Math.cos(ang) * 74, y = Math.sin(ang) * 16.28;
-            const elegido = i === foco % 12;
-            if (elegido)
-                luz(c, x, y, 10, color, 1);
-            disco(c, x, y, elegido ? 2.6 : 1.25, elegido ? hielo : color, .98);
-        }
-    };
-    orbita(false);
-    disco(c, 0, 0, 41, [.048, .023, .068]);
-    aro(c, 40, 3.7, rosa, .28);
-    aro(c, 40, 1, hielo, .88);
-    c.save();
-    c.rotate(t * .14 + (1 - apertura) * .76);
+}
+
+function orbita(c, color, inicio) {
+    c.rotate(INCLINA);
+    c.scale(1, .22);
+    aro(c, 74, 4, rosa, .22, inicio, inicio + Math.PI);
+    aro(c, 74, 1.4, color, .96, inicio, inicio + Math.PI);
+    aro(c, 81, .8, hielo, .42, inicio, inicio + Math.PI);
+}
+
+function hojas(c, color) {
     for (let i = 0; i < 8; i++) {
         c.rotate(TAU / 8);
         const grad = new Cairo.LinearGradient(8, -39, -12, -8);
@@ -123,10 +113,9 @@ function ojo(c, t, apertura, mx, my, color, foco, total, pulso) {
         c.curveTo(-18, -15, -10, -33, 0, -39);
         c.fill();
     }
-    c.restore();
-    c.save();
-    c.translate(mx * 6, my * 5);
-    c.scale(1, Math.max(.035, apertura));
+}
+
+function pupila(c, color) {
     disco(c, 0, 0, 24.5, [.046, .015, .067]);
     aro(c, 24, 4, rosa, .38);
     aro(c, 23.5, 1.5, hielo, .96);
@@ -134,12 +123,8 @@ function ojo(c, t, apertura, mx, my, color, foco, total, pulso) {
     luz(c, -9, -11, 11, color, .58);
     disco(c, -9, -11, 2.7, hielo);
     disco(c, -4, -14, .95, hielo);
-    c.restore();
-    orbita(true);
-    c.restore();
 }
 
-// La capa lejana se pinta una vez, no en cada fotograma de la órbita.
 function firmamento(area) {
     const c = area.get_context();
     try {
@@ -176,8 +161,7 @@ export class Iris {
         this._opciones = opciones;
         this._ajustes = St.Settings.get();
         this._alto = alto;
-        this._area = new St.DrawingArea();
-        this._area.connect('repaint', () => this._dibujar());
+        this._area = new Clutter.Actor({clip_to_allocation: true});
         this._tocar = new St.Widget({reactive: true, track_hover: true,
             accessible_name: 'Iris: ajustes (F2)'});
         this._mapa = this._area.connect('notify::mapped', () => this._animar());
@@ -199,12 +183,11 @@ export class Iris {
             }
             return Clutter.EVENT_STOP;
         });
-        // Cada apertura crea un Iris. El nacimiento empieza en su primer fotograma.
         this._t = this._pulso = this._x = this._y = this._mx = this._my = 0;
         this._foco = this._total = 0;
         this._giro = -10;
         this._sentido = 1;
-        this._reloj = 0;
+        this._reloj = null;
         this._colocar(false);
         this._sesion = Main.sessionMode.connect('updated', () => this._animar());
         this._cambio = this._ajustes.connect('notify::enable-animations', () => this._animar());
@@ -222,9 +205,8 @@ export class Iris {
     }
 
     _parar() {
-        if (this._reloj)
-            GLib.source_remove(this._reloj);
-        this._reloj = 0;
+        this._reloj?.stop();
+        this._reloj = null;
     }
 
     _animar() {
@@ -232,19 +214,20 @@ export class Iris {
         this._movimiento = this._ajustes.enable_animations;
         if (!this._area.mapped || Main.sessionMode.isLocked)
             return;
-        this._area.queue_repaint();
+        this._mover();
         if (!this._movimiento)
             return;
         this._ultimo = ahora();
-        this._reloj = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 33, () => {
+        this._reloj = new Clutter.Timeline({actor: this._area, duration: 1000, repeat_count: -1});
+        this._reloj.connect('new-frame', () => {
             const tiempo = ahora();
             const dt = Math.min(.06, tiempo - this._ultimo);
             this._ultimo = tiempo;
             this._t += dt;
             this._paso(dt);
-            this._area.queue_repaint();
-            return GLib.SOURCE_CONTINUE;
+            this._mover();
         });
+        this._reloj.start();
     }
 
     _paso(dt) {
@@ -283,9 +266,15 @@ export class Iris {
         this._foco = foco;
         this._total = total;
         this._titulo = titulo;
-        this._color = animado ? rosa : oro;
+        const color = animado ? rosa : oro;
+        if (color !== this._color) {
+            this._color = color;
+            this._tenidas.forEach(a => a.queue_repaint());
+        }
         this._pulso = this._t;
-        this._area.queue_repaint();
+        this._ensartar();
+        if (!this._reloj)
+            this._mover();
     }
 
     _colocar(ampliado) {
@@ -297,12 +286,12 @@ export class Iris {
         const y = ampliado ? (o.height - alto - 400) / 2 + 20 : 38;
         this._area.set_position(Math.round(x), Math.round(y));
         this._area.set_size(ancho, alto);
+        this._armar(ancho, alto);
         const lado = Math.max(44, Math.round(alto * .74));
         this._tocar.set_position(Math.round(x + (ancho - lado) / 2), Math.round(y + (alto - lado) / 2));
         this._tocar.set_size(lado, lado);
         o.add_child(this._area);
         o.add_child(this._tocar);
-        // Dice en voz baja que aquí se toca.
         if (!ampliado) {
             this._asa = this._opciones.asa(() => this.alternar());
             this._asa.y = Math.round(y + alto + 4);
@@ -312,13 +301,11 @@ export class Iris {
         }
     }
 
-    // Un clic sobre los botones es de ellos, no del carrusel.
     toca(evento) {
         const actor = global.stage.get_event_actor(evento);
         return !!(this.ampliado ? this._panel : this._asa)?.contains(actor);
     }
 
-    // Las flechas y Tab recorren las opciones.
     mover(direccion) {
         const foco = global.stage.get_key_focus();
         this._panel.navigate_focus(this._panel.contains(foco) ? foco : null, direccion, true);
@@ -365,26 +352,144 @@ export class Iris {
         this._giro = -10;
     }
 
-    _dibujar() {
-        const c = this._area.get_context();
-        try {
-            const [w, h] = this._area.get_surface_size();
-            const t = this._movimiento ? this._t : 1;
-            const p = this._movimiento ? Math.max(0, 1 - (t - this._pulso) / .65) : 0;
-            const nace = this._movimiento ? Math.min(1, t / .83) : 1;
-            const mx = this._movimiento ? this._mx : 0, my = this._movimiento ? this._my : 0;
-            const color = this._color ?? rosa;
-            c.translate(w / 2, h / 2);
-            cielo(c, w, h, t, mx, my, p, color);
-            if (this._movimiento)
-                c.translate(this._x, this._y);
-            const escala = Math.min(w / 175, h / 139) * (.36 + .64 * (1 - (1 - nace) ** 3));
-            c.scale(escala, escala);
-            const parpadeo = Math.max(0, 1 - Math.abs(t % 5.7 - 4.8) * 7);
-            const apertura = this._total ? (1 - parpadeo) * (1 - .34 * p) * nace : 0;
-            ojo(c, t, apertura, mx, my, color, this._foco, this._total, p);
-        } finally {
-            c.$dispose();
+    _armar(w, h) {
+        this._area.destroy_all_children();
+        this._escala = Math.min(w / 175, h / 139);
+        this._cuentas = [];
+        const k = this._escala;
+        const color = () => this._color ?? rosa;
+        const poner = (donde, ancho, alto, pintar) => {
+            const a = lamina(ancho, alto, pintar);
+            donde.add_child(a);
+            return a;
+        };
+        const centrada = (radio, pintar) => {
+            const lado = 2 * Math.ceil(radio * k);
+            const a = poner(this._ojo, lado, lado, c => {
+                c.scale(k, k);
+                pintar(c);
+            });
+            a.set_position(-lado / 2, -lado / 2);
+            return a;
+        };
+
+        this._mancha = poner(this._area, w, h, c => {
+            c.scale(1, .48);
+            luz(c, 0, 0, h * .98, rosa, .21);
+        });
+        this._estrellas = GRUPOS.map(({suyas}) => poner(this._area, w, h, c => {
+            for (const [u, v, z] of suyas) {
+                const alfa = .96 * Math.sin(Math.PI * u) * Math.sin(Math.PI * v);
+                const [x, y] = [(u - .5) * w, (v - .5) * h];
+                if (z > .90)
+                    luz(c, x, y, 7, color(), alfa * .42);
+                disco(c, x, y, .45 + z * 1.18, z > .6 ? color() : hielo, alfa);
+            }
+        }));
+        this._chispas = poner(this._area, w, h, c => {
+            const p = this._destello;
+            for (let i = 0; p > 0 && i < 24; i++) {
+                const a = i * TAU / 24 + p * .7;
+                const r = (1 - p) * (80 + 88 * azar(i)) + 30;
+                disco(c, r * Math.cos(a), r * Math.sin(a) * .52, p * 1.5, hielo, p);
+            }
+        });
+
+        this._ojo = new Clutter.Actor();
+        this._area.add_child(this._ojo);
+        this._halo = centrada(69, c => luz(c, 0, 0, 69, rosa, .76));
+        this._marea = new Marea();
+        centrada(54, sello).add_effect(this._marea);
+        this._marca = centrada(53, c => {
+            aro(c, 45, 1.2, color(), .9, -.20, .20);
+            disco(c, 49, 0, 2.2, hielo);
+        });
+        this._atras = centrada(84, c => orbita(c, color(), Math.PI));
+        centrada(43, c => {
+            disco(c, 0, 0, 41, [.048, .023, .068]);
+            aro(c, 40, 3.7, rosa, .28);
+            aro(c, 40, 1, hielo, .88);
+        });
+        this._hojas = centrada(40, c => hojas(c, color()));
+        this._pupila = centrada(27, c => pupila(c, color()));
+        // Clutter gira antes de escalar; el párpado inclinado cierra al revés.
+        this._parpado = new Clutter.Actor({rotation_angle_z: grados(INCLINA)});
+        this._ojo.add_child(this._parpado);
+        this._ojo.remove_child(this._pupila);
+        this._parpado.add_child(this._pupila);
+        const delante = centrada(84, c => orbita(c, color(), 0));
+        this._elegida = centrada(11, c => {
+            luz(c, 0, 0, 10, color(), 1);
+            disco(c, 0, 0, 2.6, hielo, .98);
+        });
+        this._cuenta = () => centrada(2, c => disco(c, 0, 0, 1.25, color(), .98));
+        this._tenidas = [...this._estrellas, this._marca, this._atras, this._hojas,
+            this._pupila, delante, this._elegida];
+        this._ensartar();
+        this._mover();
+    }
+
+    _ensartar() {
+        const n = Math.min(12, this._total);
+        while (this._cuentas.length < n) {
+            const a = this._cuenta();
+            this._cuentas.push(a);
+            this._tenidas.push(a);
         }
+        this._marca.visible = this._elegida.visible = n > 0;
+    }
+
+    _mover() {
+        const viva = this._movimiento;
+        const {width: w, height: h} = this._area;
+        const [t, mx, my] = viva ? [this._t, this._mx, this._my] : [1, 0, 0];
+        const p = viva ? Math.max(0, 1 - (t - this._pulso) / .65) : 0;
+        const nace = viva ? Math.min(1, t / .83) : 1;
+        const k = this._escala;
+        const total = this._total;
+
+        this._mancha.translation_x = mx * 18;
+        this._estrellas.forEach((a, i) => {
+            const {lejos, fase} = GRUPOS[i];
+            a.opacity = 255 * (.58 + .38 * Math.sin(fase + t * (1 + lejos))) / .96;
+            a.set_translation(lejos * mx * 19, lejos * my * 12, 0);
+        });
+        if (p || this._destello) {
+            this._destello = p;
+            this._chispas.queue_repaint();
+        }
+
+        const crece = .36 + .64 * (1 - (1 - nace) ** 3);
+        this._ojo.set_position(w / 2 + (viva ? this._x : 0), h / 2 + (viva ? this._y : 0));
+        this._ojo.set_scale(crece, crece);
+        this._halo.opacity = 255 * (.36 + p * .4) / .76;
+        this._marea.medir({t});
+        if (total)
+            this._marca.rotation_angle_z = grados(TAU * this._foco / total - Math.PI / 2 + INCLINA);
+
+        const parpadeo = Math.max(0, 1 - Math.abs(t % 5.7 - 4.8) * 7);
+        const apertura = total ? (1 - parpadeo) * (1 - .34 * p) * nace : 0;
+        this._hojas.rotation_angle_z = grados(t * .14 + (1 - apertura) * .76 + INCLINA);
+        const [cos, sen] = [Math.cos(INCLINA), Math.sin(INCLINA)];
+        const llevar = (a, x, y) => a.set_translation((x * cos - y * sen) * k, (x * sen + y * cos) * k, 0);
+        this._pupila.set_translation(mx * 6 * k, my * 5 * k, 0);
+        this._pupila.scale_y = Math.max(.035, apertura);
+
+        const n = this._cuentas.length;
+        const girar = (a, i) => {
+            const ang = (i * TAU / n + t * .56) % TAU;
+            const frente = ang < Math.PI;
+            llevar(a, Math.cos(ang) * 74, Math.sin(ang) * 16.28);
+            if (a._frente !== frente) {
+                a._frente = frente;
+                this._ojo.set_child_above_sibling(a, frente ? null : this._atras);
+            }
+        };
+        this._cuentas.forEach((a, i) => {
+            a.visible = i !== this._foco % 12;
+            girar(a, i);
+        });
+        if (n)
+            girar(this._elegida, this._foco % 12);
     }
 }

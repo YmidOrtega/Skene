@@ -1,5 +1,3 @@
-// La extensión y su ventana de ajustes le hablan igual al servicio.
-
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 

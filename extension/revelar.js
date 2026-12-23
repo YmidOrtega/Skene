@@ -2,18 +2,22 @@
 // y las miniaturas de los animados las hacen desconocidos.
 // Recibe `ruta ancho alto destino` separados por tabulador y deja en el destino los
 // píxeles crudos, RGB, recortados al centro. Contesta el destino, o `mal destino`.
+// Sin destino es un encargo sin afán: va de a dos y termina aunque nadie espere.
 
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import System from 'system';
 
+import {ATRIBUTO, nombre} from './nombre.js';
+
 const A_LA_VEZ = 6;
+const SIN_AFAN = 2;
 const FONDO = 0x17171dff;
 
 const entrada = new Gio.DataInputStream({
     base_stream: Gio.File.new_for_path('/dev/stdin').read(null)});
-const pendientes = [];
+const pendientes = [], encargos = [];
 let andando = 0, fin = false;
 
 const abrir = (ruta, ancho, alto) => new Promise((bien, mal) => {
@@ -50,9 +54,22 @@ async function revelar([ruta, ancho, alto, destino]) {
         Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null);
 }
 
+async function cumplir([ruta, ancho, alto]) {
+    const ficha = Gio.File.new_for_path(ruta).query_info(ATRIBUTO, 0, null);
+    const destino = GLib.build_filenamev([ARGV[0], nombre(ruta, ficha, ancho, alto)]);
+    if (!GLib.file_test(destino, GLib.FileTest.EXISTS))
+        await revelar([ruta, ancho, alto, destino]);
+}
+
 function seguir() {
+    while (andando < SIN_AFAN && encargos.length && !pendientes.length) {
+        andando++;
+        cumplir(encargos.shift()).catch(e => printerr(e.message)).finally(() => {
+            andando--;
+            seguir();
+        });
+    }
     while (andando < A_LA_VEZ && pendientes.length) {
-        // La última pedida es la que se está mirando.
         const pedido = pendientes.pop();
         andando++;
         revelar(pedido).then(() => print(pedido[3]), e => {
@@ -63,7 +80,7 @@ function seguir() {
             seguir();
         });
     }
-    if (fin && !andando)
+    if (fin && !andando && !encargos.length)
         System.exit(0);
 }
 
@@ -73,7 +90,8 @@ const escuchar = () => entrada.read_line_async(GLib.PRIORITY_HIGH, null, (o, r) 
         fin = true;
         pendientes.length = 0;
     } else {
-        pendientes.push(linea.split('\t'));
+        const pedido = linea.split('\t');
+        (pedido.length > 3 ? pendientes : encargos).push(pedido);
         escuchar();
     }
     seguir();

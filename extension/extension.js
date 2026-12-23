@@ -19,9 +19,10 @@ import {HIJO_NUEVO, disimular, maximizada, ponerTipo, videoSinClase} from './ver
 
 const NOMBRE = 'skene-fondo';
 const STEAM = 'steam_app_431960';
-// El motor tarda un instante en pintar su primer cuadro: antes es negro.
-const ESPERA_MS = 700;
-const APARECER_MS = 900;
+const ESPERA_MS = 6000;
+const CARGA_MS = 100;
+const TRAZOS = 3;
+const APARECER_MS = 300;
 const TELON_MS = 250;
 const RELEVO_MS = 1500;
 const CALMA_MS = 250;
@@ -50,15 +51,14 @@ export default class Skene extends Extension {
     enable() {
         this._ventana = null;
         this._propias = [];
-        this._miradas = new Map(); // ventanas recién creadas, aún sin título
-        this._seguidas = new Map(); // todas: al moverse pueden tapar el fondo
+        this._miradas = new Map();
+        this._seguidas = new Map();
         this._copias = new Set();
         this._telones = new Set();
         this._senales = [];
         this._relojes = new Map();
         this._visto = null;
 
-        // Los ajustes son archivos sueltos; los escribe el servicio.
         this._estado = Gio.File.new_for_path(
             GLib.build_filenamev([GLib.get_user_state_dir(), 'skene']));
         GLib.mkdir_with_parents(this._estado.get_path(), 0o700);
@@ -130,7 +130,6 @@ export default class Skene extends Extension {
             this._mirar(actor.meta_window);
             this._seguir(actor.meta_window);
         }
-        // Rehace los fondos que ya existían, ahora con sitio para la copia.
         Main.layoutManager._updateBackgrounds();
         this._vestir(global.stage);
         this._carrusel = new Carrusel(this);
@@ -248,18 +247,25 @@ export default class Skene extends Extension {
         ];
         this._soltarFoco();
         this._acomodar();
-        this._luego('aparecer', ESPERA_MS, () => {
-            const m = Main.layoutManager.primaryMonitor;
-            const r = v.get_frame_rect();
-            // Algunos GStreamer se quedan en su medida de fábrica: el video saldría
-            // borroso o en una esquina. No oyen si se les pide antes de verse.
-            if (m && r.width === 320 && r.height === 240)
-                v.move_resize_frame(false, m.x, m.y, m.width, m.height);
-            if (this._ventana === this._despedida)
+        this._asomado = false;
+        this._luego('aparecer', ESPERA_MS, () => this._asomar());
+        // La ventana se ensucia al nacer, calla mientras el motor carga y vuelve a
+        // ensuciarse cuando ya dibuja: ahí se muestra, ni antes en negro ni después.
+        let trazos = 0;
+        const espia = [actor, actor.connect('damaged', () => {
+            if (GLib.get_monotonic_time() / 1000 - this._nacio < CARGA_MS || ++trazos < TRAZOS)
                 return;
-            for (const copia of this._copias)
-                this._mostrar(copia);
-        });
+            actor.disconnect(espia[1]);
+            this._propias.splice(this._propias.indexOf(espia), 1);
+            this._luego('aparecer', 0, () => this._asomar());
+        })];
+        this._propias.push(espia);
+        // Casi invisible, pero presente: GNOME no le da turnos a lo que no pinta.
+        for (const copia of this._copias) {
+            copia.source = actor;
+            this._encajar(copia);
+            copia.opacity = 1;
+        }
         this._visto = null;
         this._pensar();
         global.display.emit('in-fullscreen-changed');
@@ -378,7 +384,7 @@ export default class Skene extends Extension {
         this._copias.add(copia);
         fondo.add_child(copia);
         fondo.connect('notify::size', () => this._encajar(copia));
-        if (this._ventana && this._ventana !== this._despedida && !this._relojes.has('aparecer')) {
+        if (this._ventana && this._ventana !== this._despedida && this._asomado) {
             copia.source = this._ventana.get_compositor_private();
             this._encajar(copia);
             copia.opacity = 255;
@@ -396,6 +402,23 @@ export default class Skene extends Extension {
         copia.set_size(ancho, alto);
         copia.set_position(-x, -y);
         copia.set_clip(x, y, fondo.width, fondo.height);
+    }
+
+    _asomar() {
+        const v = this._ventana;
+        if (this._asomado || !v)
+            return;
+        this._asomado = true;
+        const m = Main.layoutManager.primaryMonitor;
+        const r = v.get_frame_rect();
+        // Algunos GStreamer se quedan en su medida de fábrica: el video saldría
+        // borroso o en una esquina. No oyen si se les pide antes de verse.
+        if (m && r.width === 320 && r.height === 240)
+            v.move_resize_frame(false, m.x, m.y, m.width, m.height);
+        if (v === this._despedida)
+            return;
+        for (const copia of this._copias)
+            this._mostrar(copia);
     }
 
     _mostrar(copia) {
@@ -489,6 +512,10 @@ export default class Skene extends Extension {
         }
     }
 
+    get puesto() {
+        return this._ajuste('fondo');
+    }
+
     // Con un animado elegido, tu imagen de GNOME no debe verse nunca: ni al
     // iniciar sesión ni mientras el motor cambia de uno a otro.
     tapar(si = !!this._ajuste('fondo')) {
@@ -517,7 +544,6 @@ export default class Skene extends Extension {
             telon.opacity = si ? 255 : 0;
     }
 
-    // El nuevo no se pudo poner: vuelve el que estaba.
     recibir() {
         if (this._despedida && this._despedida === this._ventana) {
             this._despedida = null;
@@ -527,7 +553,6 @@ export default class Skene extends Extension {
         this.tapar();
     }
 
-    // Hace un cambio de imagen y espera a que esté puesta en todas las pantallas.
     relevar(cambiar) {
         return new Promise(listo => {
             const faltan = new Set(Main.layoutManager._bgManagers);

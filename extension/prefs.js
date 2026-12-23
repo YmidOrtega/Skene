@@ -38,7 +38,6 @@ export default class Ajustes extends ExtensionPreferences {
         pagina.add(cambio);
         const corte = `${hay.rota} `.indexOf(' ');
         const plazo = hay.rota.slice(0, corte);
-        // Un plazo puesto desde la terminal también cabe en la lista.
         const plazos = PLAZOS.some(([p]) => p === plazo) ? PLAZOS : [...PLAZOS, [plazo, plazo]];
         const cada = new Adw.ComboRow({
             title: 'Cada cuánto',
@@ -82,7 +81,7 @@ export default class Ajustes extends ExtensionPreferences {
                 try {
                     ruta = dialogo.select_folder_finish(r).get_path();
                 } catch {
-                    return; // cancelado
+                    return;
                 }
                 carpeta.subtitle = ruta;
                 mandar(`imagenes ${ruta}`);

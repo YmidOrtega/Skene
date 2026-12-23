@@ -10,7 +10,6 @@ import Shell from 'gi://Shell';
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 import {WorkspaceThumbnail} from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 
-// Un actor recortado por la gráfica. `receta()` da las declaraciones y el código.
 // GNOME 51 cambió Shell.GLSLEffect por Clutter.ShaderEffect.
 export const Recorte = GObject.registerClass({GTypeName: 'SkeneRecorte'}, Shell.GLSLEffect
     ? class Recorte extends Shell.GLSLEffect {
@@ -64,7 +63,6 @@ export function videoSinClase(v, nombre) {
     }
 }
 
-// Otro programa puede tener ya el teclado para él solo.
 export const negado = permiso => permiso.is_revoked?.() ??
     permiso.get_seat_state() === Clutter.GrabState.NONE;
 
@@ -73,7 +71,6 @@ export function ponerTipo(v, tipo) {
         v.set_type(tipo);
 }
 
-// Píxeles RGB sin relleno entre filas.
 export function pintarBytes(contenido, {bytes, ancho, alto}) {
     const todo = [bytes, Cogl.PixelFormat.RGB_888, ancho, alto, ancho * 3];
     if (contenido.set_bytes.length > 5)

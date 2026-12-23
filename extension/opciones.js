@@ -1,5 +1,3 @@
-// Lo que se ajusta desde Iris: el cambio solo, el sonido y la pausa.
-
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
@@ -69,7 +67,6 @@ export class Opciones {
             oyente();
     }
 
-    // Pinta el actor ahora y cada vez que algo cambie, mientras exista.
     _seguir(actor, pintar) {
         this._oyentes.add(pintar);
         actor.connect('destroy', () => this._oyentes.delete(pintar));
@@ -85,7 +82,6 @@ export class Opciones {
             this._mandar(`sonido ${this._suena ? 'no' : 'si'}`);
     }
 
-    // Lo que se ve bajo Iris sin haberla abierto.
     asa(abrir) {
         const fila = caja(HORIZONTAL, 8, {reactive: true});
         fila.add_child(boton('Ajustes', 'emblem-system-symbolic', abrir, 'skene-asa'));
@@ -151,7 +147,6 @@ export class Opciones {
         };
         this._seguir(p, () => {
             const [clave, palabras] = this._rota;
-            // Un plazo puesto desde la terminal también tiene su botón.
             if (!chips.has(clave))
                 plazo(clave, clave);
             chips.forEach((b, c) => marcar(b, !!this._hay && c === clave));
@@ -161,7 +156,6 @@ export class Opciones {
             marcar(calla, !!this._hay && !this._suena);
             pausa._texto.text = this._hay?.pausa === 'si' ? 'Seguir' : 'Pausar';
             pausa.accessible_name = pausa._texto.text;
-            // Sin un animado puesto no hay qué pausar.
             pausa.visible = !!this._hay?.pausa;
             aviso.text = this._aviso || this._hay?.falta || '';
             aviso.visible = !!aviso.text;

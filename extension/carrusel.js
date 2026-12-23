@@ -1,6 +1,3 @@
-// Tus imágenes, escenas y videos en una sola fila. Todo el movimiento sale de un
-// número, `_pos`, que persigue al elegido; las tarjetas las recorta la gráfica.
-
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -19,7 +16,6 @@ import {Recorte, negado, pintarBytes} from './versiones.js';
 
 export const ATAJO = '<Super><Shift>w';
 
-// Medidas para una pantalla de 1080; en las demás se escalan.
 const [CHICA, GRANDE] = [{ancho: 110, alto: 340}, {ancho: 310, alto: 490}];
 const SEPARA = 12;
 const SESGO = 0.12;
@@ -27,6 +23,7 @@ const LARGO = Math.ceil(GRANDE.ancho + SESGO * GRANDE.alto);
 const ALCANCE = 5;
 const PRISA_MS = 55;
 const PREVIA_MS = 180;
+const VELO_MS = 90;
 
 // Múltiplo de cuatro: así las filas no llevan relleno.
 const cuatro = n => 4 * Math.ceil(n / 4);
@@ -92,13 +89,13 @@ export class Carrusel {
         const m = Main.layoutManager.currentMonitor ?? Main.layoutManager.primaryMonitor;
         this._k = Math.min(m.height / 1080, m.width / 1200);
         const capa = new St.Widget({
-            style_class: 'skene-carrusel', reactive: true, can_focus: true, opacity: 0,
+            style_class: 'skene-carrusel', reactive: true, can_focus: true,
             x: m.x, y: m.y, width: m.width, height: m.height,
             accessible_name: 'Elegir fondo',
         });
         this._capa = capa;
         this._laboratorio = new Laboratorio();
-        this._items = [];
+        this._items ??= [];
         this._tarjetas = new Map();
         this._indice = this._pos = 0;
 
@@ -146,10 +143,14 @@ export class Carrusel {
         }
         capa.grab_key_focus();
         this._quieta = !this._interfaz.get_boolean('enable-animations');
-        capa.ease({opacity: 255, duration: this._quieta ? 0 : 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        if (!this._quieta) {
+            velo.opacity = 0;
+            velo.ease({opacity: 255, duration: VELO_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        }
         this._reloj = new Clutter.Timeline({actor: capa, duration: 1000, repeat_count: -1});
         this._reloj.connect('new-frame', () => this._andar(this._reloj.get_delta()));
-        this._titular();
+        // La lista de la última vez, mientras el servicio contesta con la de hoy.
+        this._ubicar(this._skene.puesto);
 
         let texto = '';
         try {
@@ -158,19 +159,31 @@ export class Carrusel {
             console.warn(`skene: sin fondos: ${e.message}`);
             this._aviso = 'El servicio de Skene no responde: systemctl --user restart skene';
         }
-        if (this._capa !== capa)
+        if (this._capa !== capa || (texto && texto === this._lista && this._puesto === texto.split('\n')[0]))
             return;
+        this._lista = texto;
         const [puesto, ...filas] = texto.split('\n');
-        this._puesto = puesto;
+        this._tarjetas.forEach(t => t.destroy());
+        this._tarjetas.clear();
         this._items = filas.filter(f => f).map(f => {
             const [id, ruta, titulo] = f.split('\t');
             return {id, ruta, titulo};
         });
+        this._ubicar(puesto);
+        this._laboratorio.adelantar(this._items.map(t => t.ruta), ...this._medida());
+    }
+
+    _ubicar(puesto) {
+        this._puesto = puesto;
         const imagen = puesto ? null : this._imagenPuesta();
         const actual = this._items.findIndex(t => puesto ? t.id === puesto : t.ruta === imagen);
         this._indice = this._pos = Math.max(0, actual);
         this._enfocar(this._indice);
         this._colocar();
+    }
+
+    _medida() {
+        return [cuatro(LARGO * this._k), Math.round(GRANDE.alto * this._k)];
     }
 
     cerrar() {
@@ -194,7 +207,7 @@ export class Carrusel {
         this._tarjetas.clear();
         capa.reactive = false;
         capa.ease({
-            opacity: 0, duration: this._quieta ? 0 : 150, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+            opacity: 0, duration: this._quieta ? 0 : VELO_MS, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
             onStopped: () => capa.destroy(),
         });
     }
@@ -222,14 +235,12 @@ export class Carrusel {
                 this._tarjetas.delete(j);
             }
         }
-        // Del elegido hacia afuera: es el orden en que se leen.
         for (let d = 0; d <= ALCANCE; d++) {
             this._tarjeta(this._indice + d);
             this._tarjeta(this._indice - d);
         }
         this._titular();
         this._asomar();
-        // Quien usa lector de pantalla oye el título.
         this._tarjetas.get(this._indice)?.grab_key_focus();
         if (this._quieta) {
             this._pos = this._indice;
@@ -239,7 +250,6 @@ export class Carrusel {
         }
     }
 
-    // Se acerca más rápido cuanto más lejos está: con la flecha sostenida se desliza.
     _andar(ms) {
         const falta = this._indice - this._pos;
         this._pos = Math.abs(falta) < 0.002
@@ -320,7 +330,7 @@ export class Carrusel {
         this._fila.add_child(t);
         let viva = true;
         t.connect('destroy', () => (viva = false));
-        this._laboratorio.chica(item.ruta, cuatro(ancho), Math.round(alto)).then(imagen => {
+        this._laboratorio.chica(item.ruta, ...this._medida()).then(imagen => {
             if (viva)
                 t.insert_child_at_index(this._cuadro(imagen, ancho, alto), 0);
         }).catch(e => console.debug(`skene: sin miniatura de ${item.ruta}: ${e.message}`));
@@ -431,7 +441,6 @@ export class Carrusel {
         const fondo = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
         const uri = Gio.File.new_for_path(item.ruta).get_uri();
         const sinImagen = fondo.get_string('picture-options') === 'none';
-        // El carrusel no se va hasta que la imagen esté puesta detrás.
         if (sinImagen || fondo.get_string(this._clave()) !== uri) {
             this._eligiendo = true;
             await this._skene.relevar(() => {
