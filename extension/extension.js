@@ -15,7 +15,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ATAJO, Carrusel} from './carrusel.js';
 import {Raton} from './raton.js';
 import {pedir} from './servicio.js';
-import {HIJO_NUEVO, disimular, maximizada, ponerTipo, videoSinClase} from './versiones.js';
+import {HIJO_NUEVO, Retrato, disimular, maximizada, ponerTipo, videoSinClase} from './versiones.js';
 
 const NOMBRE = 'skene-fondo';
 const STEAM = 'steam_app_431960';
@@ -23,6 +23,7 @@ const ESPERA_MS = 6000;
 const CARGA_MS = 100;
 const TRAZOS = 3;
 const APARECER_MS = 300;
+const RETRATO_MS = 1000;
 const TELON_MS = 250;
 const RELEVO_MS = 1500;
 const CALMA_MS = 250;
@@ -47,6 +48,14 @@ function destapado(area, marcos) {
     return libre / (area.width * area.height);
 }
 
+const filtrada = actor => {
+    for (let a = actor.get_parent(); a; a = a.get_parent()) {
+        if (a.get_effects().length)
+            return true;
+    }
+    return false;
+};
+
 export default class Skene extends Extension {
     enable() {
         this._ventana = null;
@@ -55,6 +64,7 @@ export default class Skene extends Extension {
         this._seguidas = new Map();
         this._copias = new Set();
         this._telones = new Set();
+        this._retrato = null;
         this._senales = [];
         this._relojes = new Map();
         this._visto = null;
@@ -180,10 +190,15 @@ export default class Skene extends Extension {
         this._senales.push([objeto, objeto.connect(senal, f)]);
     }
 
-    _luego(nombre, ms, f) {
+    _soltar(nombre) {
         const previo = this._relojes.get(nombre);
         if (previo)
             GLib.source_remove(previo);
+        this._relojes.delete(nombre);
+    }
+
+    _luego(nombre, ms, f) {
+        this._soltar(nombre);
         this._relojes.set(nombre, GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._relojes.delete(nombre);
             f();
@@ -262,7 +277,7 @@ export default class Skene extends Extension {
         this._propias.push(espia);
         // Casi invisible, pero presente: GNOME no le da turnos a lo que no pinta.
         for (const copia of this._copias) {
-            copia.source = actor;
+            this._surtir(copia);
             this._encajar(copia);
             copia.opacity = 1;
         }
@@ -312,14 +327,15 @@ export default class Skene extends Extension {
             return;
         this._propias = [];
         this._ventana = null;
-        this._despedida = null;
+        this._despedida = this._retrato = null;
+        this._soltar('retrato');
         this._raton?.seguir(false);
         if (!this._vigia)
             this._luego('ajustes', TELON_MS, () => this.tapar());
         for (const copia of this._copias) {
             copia.remove_all_transitions();
             copia.opacity = 0;
-            copia.source = null;
+            copia.source = copia.content = null;
         }
     }
 
@@ -385,7 +401,7 @@ export default class Skene extends Extension {
         fondo.add_child(copia);
         fondo.connect('notify::size', () => this._encajar(copia));
         if (this._ventana && this._ventana !== this._despedida && this._asomado) {
-            copia.source = this._ventana.get_compositor_private();
+            this._surtir(copia);
             this._encajar(copia);
             copia.opacity = 255;
         }
@@ -417,12 +433,38 @@ export default class Skene extends Extension {
             v.move_resize_frame(false, m.x, m.y, m.width, m.height);
         if (v === this._despedida)
             return;
+        this._retratar();
         for (const copia of this._copias)
             this._mostrar(copia);
     }
 
+    // Un fondo que pasa por un filtro (la barra y el dock de Blur my Shell) lo rehace
+    // entero con cada cuadro. Difuminado, le basta un retrato por segundo.
+    _retratar() {
+        this._luego('retrato', RETRATO_MS, () => this._retratar());
+        const filtradas = [...this._copias].filter(c => c.mapped && filtrada(c));
+        if (!filtradas.length || (this._retrato && this._visto !== '1'))
+            return;
+        try {
+            const {width, height} = this._ventana.get_frame_rect();
+            const retrato = this._retrato ?? new Retrato(width >> 2, height >> 2);
+            if (retrato.tomar(this._ventana.get_compositor_private()))
+                this._retrato = retrato;
+        } catch (e) {
+            console.debug(`skene: sin retrato: ${e.message}`);
+            this._soltar('retrato');
+        }
+        filtradas.forEach(c => this._surtir(c));
+    }
+
+    _surtir(copia) {
+        const retrato = filtrada(copia) ? this._retrato?.contenido ?? null : null;
+        copia.source = retrato ? null : this._ventana?.get_compositor_private() ?? null;
+        copia.content = retrato;
+    }
+
     _mostrar(copia) {
-        copia.source = this._ventana?.get_compositor_private() ?? null;
+        this._surtir(copia);
         this._encajar(copia);
         copia.ease({
             opacity: 255,

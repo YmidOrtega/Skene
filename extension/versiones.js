@@ -6,6 +6,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
+import St from 'gi://St';
 
 import {Workspace} from 'resource:///org/gnome/shell/ui/workspace.js';
 import {WorkspaceThumbnail} from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
@@ -76,6 +77,39 @@ export function pintarBytes(contenido, {bytes, ancho, alto}) {
     if (contenido.set_bytes.length > 5)
         todo.unshift(global.stage.context.get_backend().get_cogl_context());
     contenido.set_bytes(...todo);
+}
+
+const superficie = actor => actor.get_children().map(superficie).find(t => t) ??
+    actor.get_texture?.()?.get_texture?.() ?? null;
+
+// GNOME 45 no deja crear una textura vacía: se toma la de una imagen en negro.
+function enBlanco(ancho, alto) {
+    const imagen = St.ImageContent.new_with_preferred_size(ancho, alto);
+    pintarBytes(imagen, {bytes: new GLib.Bytes(new Uint8Array(ancho * alto * 3)), ancho, alto});
+    return imagen.get_texture();
+}
+
+// Una copia pequeña de lo que muestra una ventana, siempre sobre la misma textura:
+// los retratos de Mutter pesan 10 MB cada uno y esperan al recolector.
+export class Retrato {
+    constructor(ancho, alto) {
+        const cogl = (Clutter.get_default_backend?.() ?? global.stage.context.get_backend())
+            .get_cogl_context();
+        const lienzo = Cogl.Texture2D.new_with_size?.(cogl, ancho, alto) ?? enBlanco(ancho, alto);
+        this._pincel = Cogl.Pipeline.new(cogl);
+        this._marco = Cogl.Offscreen.new_with_texture(lienzo);
+        this.contenido = Clutter.TextureContent.new_from_texture(lienzo, null);
+    }
+
+    tomar(ventana) {
+        const textura = superficie(ventana);
+        if (!textura || textura.get_n_planes?.() > 1)
+            return false;
+        this._pincel.set_layer_texture(0, textura.get_plane?.(0) ?? textura);
+        this._marco.draw_rectangle(this._pincel, -1, 1, 1, -1);
+        this.contenido.invalidate();
+        return true;
+    }
 }
 
 // Desde GNOME 49 basta con volverla «de escritorio». Antes hay que sacarla a mano
