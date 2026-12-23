@@ -1,5 +1,10 @@
 <img src="docs/img/portada.svg" alt="Skene: Wallpaper Engine, behind your GNOME. Covered, 0% CPU; no internet; no microphone." width="100%">
 
+> **You are on the `rattle` branch**, where the service is written in another language: Rattle, whose compiler checks
+> proofs. It is a finished experiment, kept for reference. The findings and their evidence are in
+> [`rattle/README.md`](rattle/README.md). To install Skene, use
+> [`main`](https://github.com/YmidOrtega/Skene/tree/main), written in Rust.
+
 **Your Wallpaper Engine wallpapers, behind GNOME on Wayland, drawn by the original engine inside a sandbox.**
 In Greek theatre, the *skené* stood behind the actors: it was where the scenery was painted.
 
