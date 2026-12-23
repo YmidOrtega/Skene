@@ -45,7 +45,6 @@ fn main() -> ExitCode {
         Some("pon") => pon(&resto),
         Some(o @ ("quita" | "pausa" | "sigue" | "estado")) => pedir(o),
         Some("imagenes") => imagenes(&resto),
-        // Lo usa el instalador.
         Some("falta") => Ok(Rutas::buscar().falta().unwrap_or_default().to_owned()),
         Some(o @ ("sonido" | "rota" | "otro" | "atajo")) => pedir(&format!("{o} {resto}")),
         None | Some("ayuda" | "--help" | "-h") => Ok(AYUDA.to_owned()),
@@ -132,7 +131,6 @@ struct Servicio {
     pausa: bool,
     llego: bool,
     turno: u32,
-    // La extensión lo mostró alguna vez.
     estrenado: bool,
     // Cada plazo tiene su número: los avisos de plazos viejos no cuentan.
     plazo: u32,
@@ -284,7 +282,6 @@ impl Servicio {
                     self.rotar();
                 }
             }
-            // De un plazo que ya no corre.
             ("toca" | "ya", _) => {}
             ("otro", palabras) => return self.otro(palabras),
             ("rota", "") => {
@@ -355,7 +352,6 @@ impl Servicio {
                     "rota\t{}\nsonido\t{}\npausa\t{}\nimagenes\t{}\natajo\t{}\nfalta\t{}",
                     self.rutas.leer("rota").unwrap_or_default(),
                     if self.rutas.suena() { "si" } else { "no" },
-                    // Vacío: no hay un animado que pausar.
                     if !vivo { "" } else if self.pausa { "si" } else { "no" },
                     self.rutas.imagenes().display(),
                     self.rutas.leer("atajo").unwrap_or_default(),

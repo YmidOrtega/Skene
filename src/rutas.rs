@@ -146,7 +146,6 @@ impl Rutas {
         }
     }
 
-    /// La carpeta de tus imágenes: la que dijiste o la primera que exista.
     pub fn imagenes(&self) -> PathBuf {
         if let Some(r) = self.leer("imagenes") {
             return r.into();

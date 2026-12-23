@@ -12,7 +12,6 @@ const MINUTO: u64 = if cfg!(feature = "prisa") { 1 } else { 60 };
 
 pub const GRACIA: Duration = Duration::from_secs(5 * MINUTO);
 
-/// Lo que la extensión ve del escritorio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Vista {
     Tapado,
@@ -61,7 +60,6 @@ impl Rota {
     }
 }
 
-/// Reparte sin repetir hasta que salgan todos, como una baraja.
 #[derive(Default)]
 pub struct Baraja {
     salidos: Vec<String>,

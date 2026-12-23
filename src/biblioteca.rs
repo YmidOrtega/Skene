@@ -100,7 +100,6 @@ pub fn catalogo(fondos: &[Fondo]) -> String {
         .collect()
 }
 
-/// Tus imágenes, en el mismo formato: sin id.
 pub fn imagenes(carpeta: &Path) -> String {
     let mut rutas: Vec<String> = fs::read_dir(carpeta)
         .into_iter()
