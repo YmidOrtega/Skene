@@ -3,7 +3,7 @@
 **Your Wallpaper Engine wallpapers, behind GNOME on Wayland, drawn by the original engine inside a sandbox.**
 In Greek theatre, the *skené* stood behind the actors: it was where the scenery was painted.
 
-<p align="center"><img src="docs/img/skene.webp" alt="The carousel open with the search “pjsk”: four animated wallpapers and, behind them, the current one." width="820"></p>
+<p align="center"><img src="docs/img/skene.webp" alt="The carousel: nine slanted cards over the current wallpaper, the chosen one in the middle, and Iris, a small black hole, above them." width="820"></p>
 
 ## What sets it apart
 
@@ -22,6 +22,41 @@ In Greek theatre, the *skené* stood behind the actors: it was where the scenery
   come back to a new one and never see the switch. If you keep looking, it gives you five more minutes. It never
   spends one you have not seen, nor interrupts a full screen.
 
+## How it works
+
+Skene does not imitate Wallpaper Engine. It runs it, hides it, and shows what it paints in the right place.
+
+```
+ Wallpaper Engine (Proton)  ─┐  sandbox      an ordinary window      GNOME's background
+ or GStreamer, for videos   ─┴─ bubblewrap ─▶ made invisible     ─▶  a live copy of it
+              ▲                                                            │
+              └──── skene, a small Rust service ◀── "it is covered now" ───┘
+```
+
+1. **The service** (`src/`, Rust) starts one engine per wallpaper inside a sandbox. Scenes run on *your* copy of
+   Wallpaper Engine, on Proton. Videos skip it and go to GStreamer, which decodes them on the graphics card.
+2. **The engine opens a window**, as it would on Windows. It has no idea it is a wallpaper.
+3. **The extension** (`extension/`, JavaScript inside GNOME) finds that window, makes it transparent and deaf to
+   clicks, and paints a live copy of it inside GNOME's own background. That is why your icons and the overview never
+   notice.
+4. **When nothing can see it, it stops.** The extension measures how much desktop is showing and tells the service,
+   which freezes the engine's processes. They keep their last frame and use no processor until you come back.
+5. **Sound goes through its own door**: a second PipeWire server only for the wallpaper. It can play, and it can
+   listen to what your speakers play. It cannot reach the microphone or other apps' volume.
+6. **The mouse is passed on by hand.** Under Wayland the engine cannot see your pointer over the desktop, so the
+   extension reports it and Skene moves the one inside Xwayland.
+
+Some of it you only notice when it is missing. A new wallpaper appears when the engine draws its first real frame,
+not after a fixed wait. Panels blurred by other extensions get a small still once per second, because blurring a
+moving picture 30 times a second cost GNOME more than the wallpaper itself. Iris is drawn once, in layers, and the
+graphics card moves them.
+
+**What the sandbox allows, exactly.** The engine sees your system files, read only, plus the wallpapers, its own
+folder and the graphics card. Your home, `/tmp`, other disks under `/mnt` and `/media`, other processes, cameras and
+the network are not there.
+
+Skene stands on work by others: Wallpaper Engine, Proton and Wine, bubblewrap, GStreamer, PipeWire and GNOME.
+
 ## Measured, not claimed
 
 | | In view | Covered | Memory |
@@ -35,6 +70,11 @@ In Greek theatre, the *skené* stood behind the actors: it was where the scenery
 Percentages are of a single core and include what GNOME spends painting; they move a few points between runs.
 Covering the wallpaper does not free its memory.</sub>
 
+The carousel is complete **26 ms** after the shortcut. With an arrow held across 124 wallpapers, 95% of the frames
+took 20 ms or less; the worst of four passes, 45 ms.
+
+<sub>Same setup, at 60 Hz, where a frame lasts 17 ms. Median of 12 openings, not counting the first.</sub>
+
 Video never leaves the graphics card: it is decoded, scaled to the screen and handed over right there. Copying it
 to memory and back made 4K cost up to 80%.
 
@@ -42,6 +82,8 @@ to memory and back made 4K cost up to 80%.
 
 Press `Super+Shift+W` to open the carousel. Browse with the arrow keys, the mouse wheel or a click on a side
 card. Press Enter or click the center card to set the wallpaper. Escape closes the picker.
+
+<p align="center"><img src="docs/img/iris.webp" alt="Iris opened: the options to change on a timer, with sound or in silence, another at random, pause, and folder and shortcut." width="620"></p>
 
 Iris, the eye above the carousel, goes into orbit when the selection changes; drag and release it to launch it by
 hand. **Click it, or the word under it, for the options** (or press F2): change on a timer, sound, pause, another at
@@ -81,12 +123,25 @@ still have the carousel for your pictures.
 
 ## What it does not do
 
+- **Start scenes at once.** Wallpaper Engine takes two to three seconds to load one; meanwhile you see black.
 - **Web wallpapers.** They usually download code from the internet, and the sandbox has none.
 - **Clicks on scenes.** The desktop keeps them for your icons.
 - **One wallpaper per monitor.** The same picture repeats on all of them.
 - **Isolation from X11.** Scenes share Xwayland with your other X11 apps and could, in theory, watch them. Videos
   run on Wayland and cannot.
 - **Other graphics cards.** It has only been tested on NVIDIA.
+
+## Make it yours
+
+Fork it, change it, or tell me what is wrong: [issues](https://github.com/YmidOrtega/Skene/issues) and pull requests
+are welcome, in English or Spanish. The code is written in Spanish, names included.
+
+- **A bug**: your GNOME version, graphics card, `skene estado` and `journalctl --user -u skene -n 50`. Look it over
+  first: it may name your folders.
+- **A change**: run `cargo test` and the script below that walks through what you touched.
+- **Most useful now**: someone with AMD or Intel graphics, and someone with two monitors.
+
+Running `./scripts/instalar.sh` again installs your version; log out and back in to see changes to the extension.
 
 ## Test it
 
@@ -112,6 +167,11 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `terco.sh` | Reopening the engine when its window never arrives |
 
 They name specific Workshop wallpapers by number: change them for ones you have.
+
+## License
+
+Copyright © 2026 Ymid Ortega. [GPL-3.0](LICENSE): use it, study it, change it and share it. If you hand out a
+changed version, hand out its code too, under the same terms.
 
 Skene is not affiliated with Wallpaper Engine and includes no part of it. The wallpapers in the screenshot belong
 to their authors.
