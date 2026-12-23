@@ -196,7 +196,7 @@ fn estrenar(r: &Rutas) -> Result<(), String> {
     let registro = r.prefijo().join("pfx/user.reg");
     if !registro.is_file() {
         let mut c = caja_proton(r, None);
-        c.arg("--").arg(r.proton.join("proton")).args(["run", "c:\\windows\\system32\\hostname.exe"]);
+        c.arg("--").arg(r.proton.join("proton")).args(["run", "c:\\windows\\system32\\rundll32.exe"]);
         c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         c.status().map_err(|e| format!("no pude abrir la caja (bwrap): {e}"))?;
     }
