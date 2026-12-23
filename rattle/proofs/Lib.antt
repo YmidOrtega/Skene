@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use List, [], length, leb, refl, true, ℕ, ◌∷◌, ◌≡◌, ◌&&◌, ◌≤◌
+from Rattle.std.specs.System.CStrings use is_terminated
+from Rattle.std.specs.System.Linux use ends_at_first_zero, is_string
+from Rattle.core.specs.Lemmas.Auto use auto
+
+-- La biblioteca dice «termina en su único cero» de dos maneras; son la misma.
+pub un_solo_cero : (bytes : List ℕ) → is_terminated bytes ≡ true → ends_at_first_zero bytes ≡ true
+un_solo_cero [] es = grind_qf
+un_solo_cero (zero ∷ []) es = refl
+un_solo_cero (suc _ ∷ []) es = grind_qf
+un_solo_cero (zero ∷ _ ∷ _) es = grind_qf
+un_solo_cero (suc _ ∷ b ∷ resto) es = un_solo_cero (b ∷ resto) (grind_qf)
+
+pub ruleset default_tactic = (auto, un_solo_cero)

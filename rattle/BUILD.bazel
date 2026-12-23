@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "skene",
+    const_eval = True,
+    crate_env = {"CARGO_MANIFEST_DIR": "."},
+    deps = [
+        "//decision",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_binary(
+    name = "skene.o3",
+    const_eval = True,
+    crate_env = {"CARGO_MANIFEST_DIR": "."},
+    o3 = True,
+    whole_program = True,
+    deps = [
+        "//decision",
+        "@rattle//library/std",
+    ],
+)

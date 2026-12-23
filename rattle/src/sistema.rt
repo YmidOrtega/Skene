@@ -1,0 +1,32 @@
+//! Tres llamadas a Linux que la biblioteca de Rattle no envuelve.
+
+use std::ffi::CString;
+use std::os::linux;
+
+const TUBO: u32 = 0o010600;
+
+#[unconfined]
+pub fn quien() -> u32 {
+    match u32::try_from(linux::getuid()) {
+        Ok(n) => n,
+        Err(_) => 0,
+    }
+}
+
+/// Lo que se cree desde aquí es solo tuyo.
+#[unconfined]
+pub fn privado() {
+    linux::umask(0o077);
+}
+
+#[unconfined]
+pub fn tubo(ruta: &str) -> bool {
+    match CString::new(ruta) {
+        Ok(r) => {
+            let r = r.as_bytes_with_nul();
+            // Linux no acepta rutas más largas.
+            r.len() <= 4096 && linux::mknod(r, TUBO, 0) == 0
+        }
+        Err(_) => false,
+    }
+}

@@ -1,0 +1,7 @@
+"""El servicio de Skene en Rattle."""
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "rattle-src/rattle",  # un enlace a tu copia de github.com/anthropics/rattle
+)
