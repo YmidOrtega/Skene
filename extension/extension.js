@@ -28,6 +28,7 @@ const TELON_MS = 250;
 const RELEVO_MS = 1500;
 const CALMA_MS = 250;
 const ESTRENO_MS = 4000;
+const SIN_FOCO_MS = 250;
 // Con menos escritorio que esto a la vista (los huecos entre ventanas en
 // mosaico), el fondo se da por tapado.
 const RENDIJA = 0.08;
@@ -68,6 +69,8 @@ export default class Skene extends Extension {
         this._senales = [];
         this._relojes = new Map();
         this._visto = null;
+        this._foco = global.display.focus_window;
+        this._sinFoco = 0;
 
         this._estado = Gio.File.new_for_path(
             GLib.build_filenamev([GLib.get_user_state_dir(), 'skene']));
@@ -169,6 +172,7 @@ export default class Skene extends Extension {
         for (const [v, ids] of this._miradas)
             ids.forEach(id => v.disconnect(id));
         this._miradas.clear();
+        this._foco = null;
         this._alRelevar = null;
         this._inyecciones.clear();
         this._inyecciones = null;
@@ -247,6 +251,11 @@ export default class Skene extends Extension {
         if (this._ventana === v)
             return true;
         this._devolver();
+        // GNOME suelta el foco un instante antes de que nazca una ventana: solo si
+        // llevaba rato suelto es que no lo tenía nadie.
+        if (!global.display.focus_window &&
+            GLib.get_monotonic_time() / 1000 - this._sinFoco > SIN_FOCO_MS)
+            this._foco = null;
         this._ventana = v;
         this._nacio = GLib.get_monotonic_time() / 1000;
 
@@ -359,16 +368,29 @@ export default class Skene extends Extension {
         }
     }
 
+    // El foco vuelve a donde estaba, aunque fuera el escritorio: dárselo al último
+    // programa lo activaría sin que nadie lo pidiera.
     _soltarFoco() {
-        if (!this._ventana || global.display.focus_window !== this._ventana)
+        const foco = global.display.focus_window;
+        if (!this._ventana || foco !== this._ventana) {
+            if (foco)
+                this._foco = foco;
+            else
+                this._sinFoco = GLib.get_monotonic_time() / 1000;
             return;
+        }
         this._luego('foco', 0, () => {
             if (!this._ventana || global.display.focus_window !== this._ventana)
                 return;
             const hora = global.display.get_current_time_roundtrip();
             const espacio = global.workspace_manager.get_active_workspace();
-            const otra = global.display.get_tab_list(Meta.TabList.NORMAL, espacio)
-                .find(w => w !== this._ventana && !w.minimized);
+            const sirve = w => w !== this._ventana && !w.minimized &&
+                w.located_on_workspace(espacio) && w.showing_on_its_workspace();
+            // Sin `_foco` no había nadie; si ya se cerró, sigue el último que usaste.
+            const vive = this._foco && this._seguidas.has(this._foco);
+            const otra = !this._foco || (vive && sirve(this._foco))
+                ? this._foco
+                : global.display.get_tab_list(Meta.TabList.NORMAL, espacio).find(sirve);
             if (otra)
                 otra.focus(hora);
             else
