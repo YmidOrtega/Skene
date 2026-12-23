@@ -2,14 +2,12 @@
 set -eu
 . "$(dirname "$0")/teclado.sh"
 mkdir -p "$DIR/estado/skene" "$DIR/iris"
-# Dos imágenes pequeñas para que la prueba no dependa de la biblioteca de Steam.
 for nombre in alfa beta; do
     ver "foto('$DIR/iris/$nombre.png')" >/dev/null
 done
 printf %s "$DIR/iris" > "$DIR/estado/skene/imagenes"
 "$SKENE" servicio 2>"$DIR/iris.log" & S=$!
 trap 'kill "$S" 2>/dev/null || true' EXIT
-# Reabrir sobre el segundo fondo tampoco debe disparar el lanzamiento.
 for clave in picture-uri picture-uri-dark; do
     gsettings set org.gnome.desktop.background "$clave" "file://$DIR/iris/beta.png"
 done
@@ -52,7 +50,6 @@ pulsar() {
     ver "_p.notify_button(GLib.get_monotonic_time(),1,$1)" >/dev/null
     sleep .12
 }
-# Con las opciones abiertas, las flechas son de ellas.
 tecla "'Right'"
 comprobar "$I._giro < 0 && $I._foco === 0"
 mover "$I._tocar" 0
@@ -79,9 +76,9 @@ ver "_p.notify_discrete_scroll(GLib.get_monotonic_time(),Clutter.ScrollDirection
 sleep .2
 comprobar "$I._foco === 0 && $I._giro > _giro && $I._sentido === -1"
 escribe zzzq
-ver "globalThis._idIris = $I._reloj" >/dev/null
+ver "void (globalThis._relojIris = $I._reloj)" >/dev/null
 tecla "'Escape'"
-comprobar "!$I && !GLib.MainContext.default().find_source_by_id(_idIris)"
+comprobar "!$I && !_relojIris.is_playing()"
 atajo .2
 comprobar "$I && $I._t < .83 && $I._giro < 0"
 tecla "'Escape'"

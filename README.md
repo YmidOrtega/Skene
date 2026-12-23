@@ -104,6 +104,8 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `mosaico.sh` | Freezing under tiled windows |
 | `telon.sh` | Your GNOME picture never showing through |
 | `relevo.sh` | The previous wallpaper never flashing back, frame by frame |
+| `apertura.sh` | Shortcut to every card on screen, in milliseconds |
+| `sostenida.sh` | An arrow held through the whole library without a slow frame |
 | `rota.sh` | The timer, behind your back (needs `--features prisa`) |
 | `versiones.sh` | The essentials, on any GNOME from 45 to 51 |
 | `fantasma.sh` | Switching in a hurry, leaving no engine behind |
