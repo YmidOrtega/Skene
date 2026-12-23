@@ -18,7 +18,7 @@ ${AJUSTES:-}
 K
 export XDG_CONFIG_HOME=$dir/config XDG_DATA_HOME=$dir/datos XDG_STATE_HOME=$dir/estado \
     XDG_CACHE_HOME=$dir/cache XDG_RUNTIME_DIR=$dir/run GSETTINGS_BACKEND=keyfile \
-    SKENE=$raiz/target/release/skene DIR=$dir GUION=$guion
+    SKENE=${SKENE:-$raiz/target/release/skene} DIR=$dir GUION=$guion
 unset DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS
 # Audio de mentira: parlantes y micrófono que no llevan a ningún aparato.
 mkdir -p "$dir/config/wireplumber/wireplumber.conf.d"
