@@ -136,7 +136,10 @@ still have the carousel for your pictures.
 
 ## What it does not do
 
-- **Start scenes at once.** Wallpaper Engine takes two to three seconds to load one; meanwhile you see black.
+- **Start the first scene at once.** Wallpaper Engine takes two to three seconds to open. From then on, scenes change
+  inside the same engine, in about one.
+- **Scenes with an H.264 video inside.** Proton ships without that decoder and the engine crashes. Skene closes it,
+  brings back what you had and leaves that one out of the shuffle. Plain video wallpapers are fine.
 - **Web wallpapers.** They usually download code from the internet, and the sandbox has none.
 - **Clicks on scenes.** The desktop keeps them for your icons.
 - **One wallpaper per monitor.** The same picture repeats on all of them.
@@ -175,6 +178,7 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `mosaico.sh` | Freezing under tiled windows |
 | `telon.sh` | Your GNOME picture never showing through |
 | `relevo.sh` | The previous wallpaper never flashing back, frame by frame |
+| `mismo.sh` | Changing scenes in the same engine without freezing GNOME, and recovering when one crashes it |
 | `apertura.sh` | Shortcut to every card on screen, in milliseconds |
 | `sostenida.sh` | An arrow held through the whole library without a slow frame |
 | `rota.sh` | The timer, behind your back (needs `--features prisa`) |

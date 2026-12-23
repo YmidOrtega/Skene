@@ -17,6 +17,7 @@ use std::{
 };
 
 use ajustes::Cambios;
+use biblioteca::Tipo;
 use motor::Motor;
 use rutas::{Rutas, enchufe};
 use serde_json::Value;
@@ -122,6 +123,7 @@ fn pedir(orden: &str) -> Result<String, String> {
 }
 
 const PACIENCIA: Duration = Duration::from_secs(12);
+const RELEVO: Duration = Duration::from_secs(4);
 
 struct Servicio {
     rutas: Rutas,
@@ -129,6 +131,7 @@ struct Servicio {
     vista: Vista,
     pausa: bool,
     llego: bool,
+    previo: Option<String>,
     turno: u32,
     estrenado: bool,
     // Cada plazo tiene su número: los avisos de plazos viejos no cuentan.
@@ -165,12 +168,24 @@ impl Servicio {
         }
         let fondo = biblioteca::uno(&self.rutas.taller.join(id))
             .ok_or_else(|| format!("ya no tienes el fondo {id}"))?;
-        self.cerrar();
         let cambiado = self
             .ajustes_de(id)
             .ok()
             .filter(|(_, c)| !c.is_empty())
             .map(|(p, c)| ajustes::puestos(p, c).to_string());
+        if audio && self.llego && cambiado.is_none() && fondo.tipo == Tipo::Escena && self.vivo()
+            && let Some((puesto, motor)) = &mut self.motor
+            && puesto != id
+            && motor.relevar(&self.rutas, id)
+        {
+            id.clone_into(puesto);
+            self.pausa = false;
+            self.estrenado = self.vista.se_ve();
+            self.turno += 1;
+            avisar(RELEVO, format!("reposa {}", self.turno));
+            return Ok(());
+        }
+        self.cerrar();
         self.motor = Some((
             id.to_owned(),
             Motor::abrir(&self.rutas, &fondo, audio, cambiado.as_deref())?,
@@ -250,10 +265,36 @@ impl Servicio {
     }
 
     fn poner(&mut self, id: &str) -> Result<(), String> {
+        let previo = self.motor.as_ref().map(|(p, _)| p.clone()).filter(|p| p != id);
         self.abrir(id)?;
+        self.previo = previo;
         self.vigilar();
         self.contar(Duration::ZERO);
         self.rutas.guardar(id)
+    }
+
+    fn caidos(&self) -> String {
+        self.rutas.leer("caidos").unwrap_or_default()
+    }
+
+    fn caer(&mut self) -> Result<(), String> {
+        if !motor::cayo(&self.rutas) {
+            return Ok(());
+        }
+        let Some((id, _)) = &self.motor else { return Ok(()) };
+        let id = id.clone();
+        let titulo =
+            biblioteca::uno(&self.rutas.taller.join(&id)).map_or_else(|| id.clone(), |f| f.titulo);
+        let caidos = self.caidos();
+        if !caidos.split_whitespace().any(|c| c == id) {
+            self.rutas.escribir("caidos", format!("{caidos} {id}").trim())?;
+        }
+        self.cerrar();
+        if !self.previo.take().is_some_and(|p| self.poner(&p).is_ok()) {
+            self.quitar()?;
+        }
+        self.previo = None;
+        Err(format!("«{titulo}» tumba a Wallpaper Engine: volví a lo que tenías"))
     }
 
     fn rota(&self) -> Option<Rota> {
@@ -271,7 +312,9 @@ impl Servicio {
     }
 
     fn otro(&mut self, palabras: &str) -> Result<String, String> {
-        let fondos = biblioteca::leer(&self.rutas.taller);
+        let caidos = self.caidos();
+        let mut fondos = biblioteca::leer(&self.rutas.taller);
+        fondos.retain(|f| !caidos.split_whitespace().any(|c| c == f.id));
         let puesto = self.motor.as_ref().map(|(id, _)| id.as_str());
         let elegido = self
             .baraja
@@ -325,6 +368,12 @@ impl Servicio {
                 }
             }
             ("adios", _) => self.cerrar(),
+            ("cayo", _) => self.caer()?,
+            ("reposa", turno) => {
+                if turno == self.turno.to_string() {
+                    self.acomodar();
+                }
+            }
             ("visto", v) => {
                 self.llego = true;
                 self.vista = Vista::de(v);
@@ -477,6 +526,7 @@ fn servicio() -> Result<(), String> {
         vista: Vista::Libre,
         pausa: false,
         llego: false,
+        previo: None,
         turno: 0,
         estrenado: false,
         plazo: 0,

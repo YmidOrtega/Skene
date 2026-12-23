@@ -209,10 +209,10 @@ export default class Skene extends Extension {
     }
 
     _mirar(v) {
-        if (this._adoptar(v) || this._miradas.has(v))
+        if (this._adoptar(v) || this._culpar(v) || this._miradas.has(v))
             return;
         const probar = () => {
-            if (this._adoptar(v))
+            if (this._adoptar(v) || this._culpar(v))
                 this._olvidar(v);
         };
         this._miradas.set(v, [
@@ -232,6 +232,14 @@ export default class Skene extends Extension {
                 this._seguidas.delete(v);
             }),
         ]);
+    }
+
+    // También puede ser el Wallpaper Engine abierto desde Steam: el servicio lo distingue.
+    _culpar(v) {
+        if (v.get_wm_class() !== STEAM || v.get_title() !== 'Error')
+            return false;
+        pedir('cayo').catch(e => Main.notifyError('Skene', e.message));
+        return true;
     }
 
     _olvidar(v) {

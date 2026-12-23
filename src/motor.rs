@@ -206,19 +206,32 @@ fn estrenar(r: &Rutas) -> Result<(), String> {
 const MANDO: &str = r#"exec 3<&0; proton=$1; shift
 while read -r _ <&3; do
     while read -r -t 0.02 _ <&3; do :; done
-    "$proton" runinprefix cmd /c '..\ajuste.bat'
+    for b in relevo ajuste; do
+        mv "../$b.bat" "../$b.ya.bat" 2>/dev/null && "$proton" runinprefix cmd /c "..\\$b.ya.bat"
+    done
 done &
 "$proton" run "$@" &
 wait $!"#;
 
-fn guion(r: &Rutas, cambios: &Cambios) -> std::io::Result<()> {
-    let texto = format!(
-        "@wallpaper64.exe -control applyProperties -location {VENTANA} -properties RAW~({})~END\r\n",
-        ajustes::texto(cambios)
-    );
-    let nuevo = r.propia.join("ajuste.nuevo");
-    fs::write(&nuevo, texto)?;
-    fs::rename(nuevo, r.propia.join("ajuste.bat"))
+fn guion(r: &Rutas, nombre: &str, orden: &str) -> std::io::Result<()> {
+    let nuevo = r.propia.join(format!("{nombre}.nuevo"));
+    fs::write(&nuevo, format!("@wallpaper64.exe -control {orden}\r\n"))?;
+    fs::rename(nuevo, r.propia.join(format!("{nombre}.bat")))
+}
+
+fn olvidar_guiones(r: &Rutas) {
+    for nombre in ["relevo.bat", "ajuste.bat"] {
+        let _ = fs::remove_file(r.propia.join(nombre));
+    }
+}
+
+pub fn cayo(r: &Rutas) -> bool {
+    let volcados = fs::read_dir(r.motor()).into_iter().flatten().flatten().map(|e| e.path());
+    volcados
+        .filter(|v| v.extension().is_some_and(|x| x == "mdmp"))
+        .filter(|v| fs::remove_file(v).is_ok())
+        .count()
+        > 0
 }
 
 fn escena(
@@ -251,7 +264,13 @@ pub struct Motor {
     debe: bool,
     tocados: Cambios,
     puerta: Option<Puerta>,
+    /// El fondo cuyo `project.json` quedó tapado por una copia al abrir la caja.
+    atado: Option<String>,
+    relevos: u8,
 }
+
+/// Cada escena le deja algo de memoria al motor: unos 6 MB.
+const RELEVOS: u8 = 20;
 
 impl Motor {
     pub fn abrir(
@@ -260,6 +279,8 @@ impl Motor {
         audio: bool,
         cambiado: Option<&str>,
     ) -> Result<Self, String> {
+        olvidar_guiones(r);
+        cayo(r);
         let puerta = (audio && (r.suena() || fondo.tipo == Tipo::Escena))
             .then(|| Puerta::abrir(r, r.suena()))
             .flatten();
@@ -288,7 +309,38 @@ impl Motor {
             debe: false,
             tocados: Cambios::new(),
             puerta,
+            atado: cambiado.map(|_| fondo.id.clone()),
+            relevos: 0,
         })
+    }
+
+    /// Cambia de escena sin cerrar el motor: abrir otro congela a GNOME mientras la
+    /// tarjeta gráfica desmonta uno y monta el siguiente.
+    pub fn relevar(&mut self, r: &Rutas, id: &str) -> bool {
+        let proyecto = a_windows(&r.taller.join(id).join("project.json"));
+        if self.video
+            || self.puerta.is_none()
+            || self.relevos == RELEVOS
+            || self.atado.as_deref() == Some(id)
+            || !proyecto.is_ascii()
+            || proyecto.contains('%')
+        {
+            return false;
+        }
+        let (ancho, alto) = pantalla();
+        olvidar_guiones(r);
+        let orden = format!(
+            "openWallpaper -file \"{proyecto}\" -playInWindow {VENTANA} -borderless \
+             -width {ancho} -height {alto}"
+        );
+        if guion(r, "relevo", &orden).is_err() {
+            return false;
+        }
+        self.relevos += 1;
+        self.tocados.clear();
+        self.debe = true;
+        self.aquietar(r, false);
+        !self.debe
     }
 
     pub fn sonar(&self, si: bool) -> bool {
@@ -303,7 +355,11 @@ impl Motor {
     /// última. Sin ventana aún, abriría otro motor; congelado, espera a que siga.
     pub fn ajustar(&mut self, r: &Rutas, cambios: Cambios) -> Result<(), String> {
         self.tocados.extend(cambios);
-        guion(r, &self.tocados).map_err(|e| format!("no pude escribir los ajustes: {e}"))?;
+        let orden = format!(
+            "applyProperties -location {VENTANA} -properties RAW~({})~END",
+            ajustes::texto(&self.tocados)
+        );
+        guion(r, "ajuste", &orden).map_err(|e| format!("no pude escribir los ajustes: {e}"))?;
         self.debe = true;
         self.pagar();
         Ok(())
