@@ -10,7 +10,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Iris} from './iris.js';
 import {Laboratorio} from './miniatura.js';
-import {Opciones, boton} from './opciones.js';
+import {Opciones, boton, caja} from './opciones.js';
 import {pedir} from './servicio.js';
 import {Taller} from './taller.js';
 import {Recorte, negado, pintarBytes} from './versiones.js';
@@ -127,16 +127,29 @@ export class Carrusel {
             source: capa, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
         capa.add_child(this._letrero);
         this._pildora = boton('Personalizar  ·  E', 'document-edit-symbolic', () => this._afinar(), 'skene-asa');
-        this._pildora.y = this._letrero.y + 40;
-        this._pildora.add_constraint(new Clutter.AlignConstraint({
-            source: capa, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
-        this._pildora.hide();
-        capa.add_child(this._pildora);
+        this._borrar = boton('Eliminar  ·  Supr', 'user-trash-symbolic', () => this._dudar(), 'skene-asa');
+        this._acciones = caja(Clutter.Orientation.HORIZONTAL, 8, {reactive: true});
+        [this._pildora, this._borrar].forEach(b => this._acciones.add_child(b));
+        this._pregunta = caja(Clutter.Orientation.VERTICAL, 14, {reactive: true, visible: false});
+        this._pregunta.add_child(new St.Label({style_class: 'skene-indice',
+            text: 'Se borra de tu PC y se cancela su suscripción en Steam.'}));
+        const respuestas = caja(Clutter.Orientation.HORIZONTAL, 8, {x_align: Clutter.ActorAlign.CENTER});
+        this._conservar = boton('Conservar', null, () => this._enfocar(this._indice));
+        respuestas.add_child(this._conservar);
+        respuestas.add_child(boton('Eliminar', null, () => this._eliminar()));
+        this._pregunta.add_child(respuestas);
+        for (const a of [this._acciones, this._pregunta]) {
+            a.y = this._letrero.y + 40;
+            a.add_constraint(new Clutter.AlignConstraint({
+                source: capa, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
+            capa.add_child(a);
+        }
 
         capa.connect('key-press-event', (_a, e) => this._tecla(e));
         capa.connect('button-press-event', (_a, e) => {
             if (this._taller || this._iris.toca(e) ||
-                this._pildora.contains(global.stage.get_event_actor(e)))
+                [this._acciones, this._pregunta].some(a =>
+                    a.contains(global.stage.get_event_actor(e))))
                 return Clutter.EVENT_PROPAGATE;
             this.cerrar();
             return Clutter.EVENT_STOP;
@@ -231,6 +244,8 @@ export class Carrusel {
     }
 
     _enfocar(i) {
+        if (this._eliminando)
+            return;
         if (this._items.length)
             this._indice = Math.min(this._items.length - 1, Math.max(0, i));
         const falta = this._indice - this._pos;
@@ -378,7 +393,9 @@ export class Carrusel {
     _titular() {
         const n = this._items.length;
         this._letrero.text = n ? this._items[this._indice].titulo : this._aviso ?? '';
+        this._pregunta.hide();
         this._pildora.visible = !!this._items[this._indice]?.ajustes;
+        this._acciones.visible = !!this._items[this._indice]?.id;
         this._iris.mostrar(this._indice, n, !!this._items[this._indice]?.id, this._letrero.text);
     }
 
@@ -398,6 +415,18 @@ export class Carrusel {
             return Clutter.EVENT_STOP;
         }
         const tecla = evento.get_key_symbol();
+        if (this._pregunta.visible) {
+            const D = St.DirectionType;
+            const rumbo = {
+                [Clutter.KEY_Left]: D.LEFT, [Clutter.KEY_Right]: D.RIGHT,
+                [Clutter.KEY_Tab]: D.TAB_FORWARD, [Clutter.KEY_ISO_Left_Tab]: D.TAB_BACKWARD,
+            }[tecla];
+            if (tecla === Clutter.KEY_Escape)
+                this._enfocar(this._indice);
+            else if (rumbo !== undefined)
+                this._pregunta.navigate_focus(global.stage.get_key_focus(), rumbo, true);
+            return Clutter.EVENT_STOP;
+        }
         const saltos = {
             [Clutter.KEY_Left]: -1, [Clutter.KEY_Right]: 1,
             [Clutter.KEY_Up]: -1, [Clutter.KEY_Down]: 1,
@@ -420,6 +449,8 @@ export class Carrusel {
                 this._iris.mover(rumbo);
         } else if (tecla === Clutter.KEY_e || tecla === Clutter.KEY_E) {
             this._afinar();
+        } else if (tecla === Clutter.KEY_Delete || tecla === Clutter.KEY_KP_Delete) {
+            this._dudar();
         } else if (tecla in saltos) {
             this._enfocar(this._indice + saltos[tecla]);
         } else if (tecla === Clutter.KEY_Return || tecla === Clutter.KEY_KP_Enter) {
@@ -430,13 +461,57 @@ export class Carrusel {
         return Clutter.EVENT_STOP;
     }
 
+    _dudar() {
+        const item = this._items[this._indice];
+        if (!item?.id || this._eliminando)
+            return;
+        this._letrero.text = `¿Eliminar «${item.titulo}»?`;
+        this._acciones.hide();
+        this._pregunta.show();
+        this._conservar.grab_key_focus();
+    }
+
+    async _eliminar() {
+        const [capa, item] = [this._capa, this._items[this._indice]];
+        this._eliminando = true;
+        this._pregunta.hide();
+        this._letrero.text = `Eliminando «${item.titulo}»…`;
+        capa.grab_key_focus();
+        let error = '';
+        try {
+            await pedir(`elimina ${item.id}`);
+            this._items = this._items.filter(t => t !== item);
+            this._lista = null;
+            if (item.id === this._puesto)
+                this._puesto = '';
+            this._skene.tapar();
+        } catch (e) {
+            error = e.message;
+        }
+        this._eliminando = false;
+        if (this._capa !== capa) {
+            if (error)
+                Main.notifyError('Skene', error);
+            return;
+        }
+        if (!error) {
+            this._tarjetas.forEach(t => t.destroy());
+            this._tarjetas.clear();
+            this._pos = Math.min(this._pos, Math.max(0, this._items.length - 1));
+        }
+        this._enfocar(this._indice);
+        this._colocar();
+        if (error)
+            this._letrero.text = error;
+    }
+
     get afinando() {
         return !!this._taller;
     }
 
     _afinar() {
         const item = this._items[this._indice];
-        if (!item?.ajustes || this._taller || this._eligiendo)
+        if (!item?.ajustes || this._taller || this._eligiendo || this._eliminando)
             return;
         this._taller = new Taller(this._capa, item, {
             colgar: capa => this._skene.colgar(capa),
@@ -463,7 +538,7 @@ export class Carrusel {
 
     async _elegir() {
         const item = this._items[this._indice];
-        if (!item || this._eligiendo)
+        if (!item || this._eligiendo || this._eliminando)
             return;
         const [capa, puesto] = [this._capa, this._puesto];
         if (this._asomada !== item) {

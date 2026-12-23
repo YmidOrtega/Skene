@@ -95,6 +95,9 @@ When a wallpaper brings settings, **Personalizar** (customise) appears under its
 left and right change, Delete puts one back as its author left it. Each wallpaper remembers yours. Settings that ask
 for a file of yours are left out: the engine cannot see your files.
 
+Delete asks before removing a wallpaper: it cancels its Workshop subscription in Steam, which must be open, and then
+deletes the folder. Without the first step, Steam would download it again.
+
 Your own pictures share the row with the animated ones. The pictures folder, the shortcut and the words that filter
 the timer are one step further, in the Extensions app. With animations turned off or power saver on, wallpapers and
 Iris hold still.
@@ -109,6 +112,7 @@ skene rota 2h pjsk         # a new one every 2 hours, only among those that say 
 skene rota no              # stop changing
 skene pausa | sigue        # pause, resume
 skene quita | estado       # remove, status
+skene elimina 827148653    # unsubscribe and delete one, by number
 skene sonido si | no       # its own sound; your music moves it either way
 ```
 
@@ -162,6 +166,7 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `iris.sh` | Opening, changing selection, pointer gestures and reduced motion |
 | `opciones.sh` | Every option in Iris, with mouse and keyboard, measuring the silence |
 | `taller.sh` | A scene's settings: live, remembered and back to the author's |
+| `eliminar.sh` | The question before deleting; with `BORRA=<id>`, it deletes that one for real |
 | `sentidos.sh` | Sound, music and mouse (needs a `ritmo.wav` with noise) |
 | `mosaico.sh` | Freezing under tiled windows |
 | `telon.sh` | Your GNOME picture never showing through |

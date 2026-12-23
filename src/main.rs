@@ -4,6 +4,7 @@ mod motor;
 mod raton;
 mod rutas;
 mod sonido;
+mod steam;
 mod turno;
 
 use std::{
@@ -33,6 +34,7 @@ skene: los fondos de Wallpaper Engine, detrás de GNOME
   skene sonido si | no     el del fondo; tu música lo mueve igual
   skene imagenes <carpeta> de dónde salen tus imágenes del carrusel
   skene atajo <teclas>     el del carrusel: '<Super><Shift>w'
+  skene elimina <id>       cancela su suscripción en Steam y lo borra
   skene estado             qué hace ahora
   skene servicio           lo que arranca systemd";
 
@@ -46,7 +48,7 @@ fn main() -> ExitCode {
         Some(o @ ("quita" | "pausa" | "sigue" | "estado")) => pedir(o),
         Some("imagenes") => imagenes(&resto),
         Some("falta") => Ok(Rutas::buscar().falta().unwrap_or_default().to_owned()),
-        Some(o @ ("sonido" | "rota" | "otro" | "atajo")) => pedir(&format!("{o} {resto}")),
+        Some(o @ ("sonido" | "rota" | "otro" | "atajo" | "elimina")) => pedir(&format!("{o} {resto}")),
         None | Some("ayuda" | "--help" | "-h") => Ok(AYUDA.to_owned()),
         Some(otra) => Err(format!("no conozco «{otra}»\n\n{AYUDA}")),
     };
@@ -181,6 +183,29 @@ impl Servicio {
         Ok(())
     }
 
+    /// Primero la suscripción: con ella viva, Steam volvería a bajarlo.
+    fn eliminar(&mut self, id: &str) -> Result<(), String> {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("dime el número del fondo: `skene lista`".into());
+        }
+        let carpeta = self.rutas.taller.join(id);
+        if !carpeta.is_dir() {
+            return Err(format!("ya no tienes el fondo {id}"));
+        }
+        steam::cancelar(&self.rutas.steam, id)?;
+        if self.motor.as_ref().is_some_and(|(puesto, _)| puesto == id) {
+            self.quitar()?;
+        }
+        self.rutas.escribir(&format!("ajustes/{id}"), "")?;
+        fs::remove_dir_all(carpeta).map_err(|e| format!("cancelado, pero no pude borrarlo: {e}"))
+    }
+
+    fn quitar(&mut self) -> Result<(), String> {
+        self.cerrar();
+        self.contar(Duration::ZERO);
+        self.rutas.guardar("")
+    }
+
     fn ajustes_de(&self, id: &str) -> Result<(Value, Cambios), String> {
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
             return Err("dime el número del fondo".into());
@@ -288,11 +313,8 @@ impl Servicio {
             ("pon", id) if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) => {
                 self.poner(id)?;
             }
-            ("quita", _) => {
-                self.cerrar();
-                self.contar(Duration::ZERO);
-                self.rutas.guardar("")?;
-            }
+            ("quita", _) => self.quitar()?,
+            ("elimina", id) => self.eliminar(id)?,
             ("hola", _) => {
                 if !self.vivo()
                     && let Some(id) = self.rutas.guardado()
