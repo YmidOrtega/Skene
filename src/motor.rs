@@ -1,7 +1,3 @@
-//! Los dos motores, encerrados: Wallpaper Engine bajo Proton para las escenas y
-//! GStreamer para los videos. Sin internet y sin ver tu carpeta personal: los
-//! fondos los hacen desconocidos; esta es la pared.
-
 use std::{
     env, fs,
     io::Write,
@@ -29,8 +25,6 @@ const PAREDES: &str =
 
 const MARCA: &str = "SKENE_CAJA";
 
-/// Un espejo de enlaces al Wallpaper Engine de Steam, con ajustes propios: así
-/// se actualiza solo y no toca los tuyos.
 fn espejo(r: &Rutas) -> Result<(), String> {
     let motor = r.motor();
     let error = |e: std::io::Error| format!("no pude preparar el motor: {e}");
@@ -126,7 +120,6 @@ fn oir(c: &mut Command, puerta: Option<&Puerta>) {
     }
 }
 
-/// El video solo ve su archivo y Wayland, que no deja mirar otras ventanas.
 fn caja_video(r: &Rutas, archivo: &Path, puerta: Option<&Puerta>) -> Command {
     let mut c = caja(r, &["WAYLAND_DISPLAY"]);
     ver(&mut c, archivo);
@@ -171,8 +164,6 @@ fn preparar(r: &Rutas) -> Result<(), String> {
 
 const CUADROS: u32 = 30;
 
-/// El motor viene a 15 cuadros por segundo: poco para seguir al ratón. Se cambia
-/// en los ajustes de Skene; los de tu Wallpaper Engine quedan como estén.
 fn ritmo(r: &Rutas) -> Result<(), String> {
     let ruta = r.motor().join("config.json");
     // La primera vez no existe: lo crea el motor, y se ajusta a la siguiente.
@@ -230,7 +221,6 @@ pub struct Motor {
 
 impl Motor {
     pub fn abrir(r: &Rutas, fondo: &Fondo, audio: bool) -> Result<Self, String> {
-        // Muda o no, una escena necesita la puerta para bailar con tu música.
         let puerta = (audio && (r.suena() || fondo.tipo == Tipo::Escena))
             .then(|| Puerta::abrir(r, r.suena()))
             .flatten();
@@ -259,7 +249,6 @@ impl Motor {
         Ok(Self { hijo, puerta })
     }
 
-    /// `false` si para eso hay que reabrir el fondo.
     pub fn sonar(&self, si: bool) -> bool {
         self.puerta.as_ref().map_or(!si, |p| p.sonar(si))
     }

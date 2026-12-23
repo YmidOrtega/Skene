@@ -71,7 +71,6 @@ class Marea extends Recorte {
     }
 });
 
-// Las estrellas laten por grupos: parecida distancia, parecido compás.
 const GRUPOS = Array.from({length: 9}, (_, i) => ({
     lejos: (i % 3 + .5) / 3, fase: (Math.floor(i / 3) + .5) * TAU / 3, suyas: []}));
 for (const estrella of estrellas) {
@@ -260,7 +259,6 @@ export class Iris {
         if (this._foco === foco && this._total === total && this._titulo === titulo &&
             this._color === (animado ? rosa : oro))
             return;
-        // La primera selección llega del servicio, no es un cambio de fondo.
         if (this._movimiento && this._total && total && foco !== this._foco)
             this._lanzar(Math.sign(foco - this._foco));
         this._foco = foco;

@@ -25,7 +25,6 @@ function boton(texto, icono, accion, estilo = 'skene-boton') {
 }
 
 export class Opciones {
-    // `hacer`: ajustes() abre la ventana de GNOME, otro() cierra y pone otro.
     constructor(hacer) {
         this._hacer = hacer;
         this._hay = null;

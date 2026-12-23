@@ -1,7 +1,3 @@
-// El motor (Wallpaper Engine o el de videos) dibuja en una ventana. Aquí esa ventana se vuelve
-// invisible y su imagen se pinta DENTRO del fondo de GNOME: por eso los íconos,
-// el clic derecho y la vista de actividades siguen como siempre.
-
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -29,8 +25,6 @@ const RELEVO_MS = 1500;
 const CALMA_MS = 250;
 const ESTRENO_MS = 4000;
 const SIN_FOCO_MS = 250;
-// Con menos escritorio que esto a la vista (los huecos entre ventanas en
-// mosaico), el fondo se da por tapado.
 const RENDIJA = 0.08;
 
 function destapado(area, marcos) {
@@ -84,7 +78,6 @@ export default class Skene extends Extension {
                 this._carrusel.atajo(this._ajuste('atajo') || ATAJO);
             }));
         } catch (e) {
-            // El sistema los reparte contados: sin él, los ajustes esperan al próximo inicio.
             console.warn(`skene: sin vigía de ajustes: ${e.message}`);
         }
 
@@ -101,8 +94,6 @@ export default class Skene extends Extension {
                 yo._colgar(actor);
                 return actor;
             });
-        // GNOME funde la imagen nueva sobre la vieja durante un segundo. Si acabas de
-        // elegir, la vieja ya no pinta nada: se cambia de golpe, detrás del carrusel.
         this._inyecciones.overrideMethod(Background.BackgroundManager.prototype,
             '_swapBackgroundActor', original => function () {
                 const vieja = this.backgroundActor;
@@ -251,7 +242,6 @@ export default class Skene extends Extension {
     _adoptar(v) {
         const actor = v.get_compositor_private();
         const clase = v.get_wm_class();
-        // Los videos se reconocen por la clase; las escenas, por el título.
         if (!actor || (clase !== NOMBRE && !videoSinClase(v, NOMBRE) &&
             (clase !== STEAM || v.get_title() !== NOMBRE)))
             return false;
@@ -356,8 +346,6 @@ export default class Skene extends Extension {
         }
     }
 
-    // El motor se cierra antes de abrir el siguiente: su último cuadro se queda
-    // puesto hasta que el nuevo ya dibuja.
     _fotografiar() {
         if (!this._tapado || !this._asomado)
             return;
@@ -406,8 +394,6 @@ export default class Skene extends Extension {
         }
     }
 
-    // El foco vuelve a donde estaba, aunque fuera el escritorio: dárselo al último
-    // programa lo activaría sin que nadie lo pidiera.
     _soltarFoco() {
         const foco = global.display.focus_window;
         if (!this._ventana || foco !== this._ventana) {
@@ -424,7 +410,6 @@ export default class Skene extends Extension {
             const espacio = global.workspace_manager.get_active_workspace();
             const sirve = w => w !== this._ventana && !w.minimized &&
                 w.located_on_workspace(espacio) && w.showing_on_its_workspace();
-            // Sin `_foco` no había nadie; si ya se cerró, sigue el último que usaste.
             const vive = this._foco && this._seguidas.has(this._foco);
             const otra = !this._foco || (vive && sirve(this._foco))
                 ? this._foco
@@ -436,8 +421,6 @@ export default class Skene extends Extension {
         });
     }
 
-    // Otras extensiones (Blur my Shell en Actividades y el dock) tienen sus
-    // propios fondos, a veces de antes de que Skene llegara.
     _vestir(actor) {
         if (actor instanceof Meta.BackgroundActor) {
             if (!actor.get_children().some(a => this._copias.has(a)))
@@ -540,7 +523,6 @@ export default class Skene extends Extension {
     }
 
     _pensar() {
-        // Al arrastrar llegan cientos de avisos: basta con mirar cada tanto.
         if (this._relojes.has('pensar'))
             return;
         this._luego('pensar', CALMA_MS, () => {
@@ -563,7 +545,6 @@ export default class Skene extends Extension {
                 return;
             }
             this._visto = visto;
-            // Los videos son de Wayland y no miran el ratón.
             this._raton.seguir(visto === '1' &&
                 this._ventana.get_client_type() === Meta.WindowClientType.X11);
             this._decir(`visto ${visto}`);
@@ -624,12 +605,9 @@ export default class Skene extends Extension {
         return this._ajuste('fondo');
     }
 
-    // Con un animado elegido, tu imagen de GNOME no debe verse nunca: ni al
-    // iniciar sesión ni mientras el motor cambia de uno a otro.
     tapar(si = !!this._ajuste('fondo')) {
         if (this._tapado === si)
             return;
-        // Si vienes de una imagen, se queda hasta que el animado la cubra.
         if (si && !(this._asomado && this._ventana))
             return;
         this._tapado = si;
@@ -644,8 +622,6 @@ export default class Skene extends Extension {
         }
     }
 
-    // Elegiste una imagen: el animado deja de verse ya, sin esperar a que su motor
-    // cierre.
     despedir() {
         this._despedida = this._ventana;
         this._tapado = false;

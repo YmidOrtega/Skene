@@ -91,7 +91,6 @@ impl Fondo {
     }
 }
 
-/// Lo que lee el carrusel: id, miniatura y título, separados por tabulador.
 pub fn catalogo(fondos: &[Fondo]) -> String {
     fondos
         .iter()

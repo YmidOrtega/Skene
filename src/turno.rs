@@ -7,7 +7,6 @@ use std::{fs::File, io::Read, time::Duration};
 
 use crate::biblioteca::{self, Fondo};
 
-/// En las pruebas un minuto dura un segundo.
 const MINUTO: u64 = if cfg!(feature = "prisa") { 1 } else { 60 };
 
 pub const GRACIA: Duration = Duration::from_secs(5 * MINUTO);
@@ -16,7 +15,6 @@ pub const GRACIA: Duration = Duration::from_secs(5 * MINUTO);
 pub enum Vista {
     Tapado,
     Lleno,
-    /// Se ve, pero sin moverse: ahorro de energía o animaciones apagadas.
     Quieto,
     Libre,
 }
@@ -42,7 +40,6 @@ pub struct Rota {
 }
 
 impl Rota {
-    /// `30m`, `2h` o `1d`, y si quieres, palabras para rotar solo entre esos.
     pub fn de(texto: &str) -> Option<Self> {
         let (plazo, palabras) = texto.trim().split_once(' ').unwrap_or((texto.trim(), ""));
         let corte = plazo.find(|c: char| !c.is_ascii_digit())?;

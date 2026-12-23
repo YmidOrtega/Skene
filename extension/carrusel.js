@@ -148,7 +148,6 @@ export class Carrusel {
         }
         this._reloj = new Clutter.Timeline({actor: capa, duration: 1000, repeat_count: -1});
         this._reloj.connect('new-frame', () => this._andar(this._reloj.get_delta()));
-        // La lista de la última vez, mientras el servicio contesta con la de hoy.
         this._ubicar(this._skene.puesto);
 
         let texto = '';
@@ -225,7 +224,6 @@ export class Carrusel {
     _enfocar(i) {
         if (this._items.length)
             this._indice = Math.min(this._items.length - 1, Math.max(0, i));
-        // En un salto largo no hay nada que ver por el camino.
         const falta = this._indice - this._pos;
         this._pos += Math.sign(falta) * Math.max(0, Math.abs(falta) - ALCANCE);
         for (const [j, t] of this._tarjetas) {
@@ -281,7 +279,6 @@ export class Carrusel {
         }
     }
 
-    // Los rectángulos se solapan. Toma solo el área inclinada que pinta Corte.
     _pulsar(evento) {
         const [x, y] = evento.get_coords();
         for (const [i, t] of this._tarjetas) {
@@ -341,8 +338,6 @@ export class Carrusel {
         return new Clutter.Actor({content, width, height});
     }
 
-    // Una imagen se prueba detrás, a pantalla completa, sin tocar tus ajustes.
-    // Un animado tarda en abrir: al pasar por él se ve lo que tienes puesto.
     _asomar() {
         if (this._espera)
             GLib.source_remove(this._espera);
@@ -424,7 +419,6 @@ export class Carrusel {
         if (!item || this._eligiendo)
             return;
         const [capa, puesto] = [this._capa, this._puesto];
-        // Si elegiste de prisa, detrás aún asoma otra imagen.
         if (this._asomada !== item) {
             this._previa.remove_all_transitions();
             this._previa.opacity = 0;

@@ -1,6 +1,3 @@
-//! `skene servicio` cuida el motor; todo lo demás le habla por un socket
-//! privado, incluida la extensión, que avisa cuándo el fondo se ve.
-
 mod biblioteca;
 mod motor;
 mod raton;
@@ -53,7 +50,6 @@ fn main() -> ExitCode {
     match salida {
         Ok(texto) => {
             if !texto.is_empty() {
-                // Un `| head` que cierra antes no es un error.
                 let _ = writeln!(std::io::stdout(), "{texto}");
             }
             ExitCode::SUCCESS
@@ -94,7 +90,6 @@ fn pon(consulta: &str) -> Result<String, String> {
     }
 }
 
-/// La ruta se completa aquí: el servicio no sabe en qué carpeta estás.
 fn imagenes(carpeta: &str) -> Result<String, String> {
     let ruta = match carpeta {
         "" => String::new(),
@@ -121,7 +116,6 @@ fn pedir(orden: &str) -> Result<String, String> {
     }
 }
 
-/// Una ventana normal tarda de uno a seis segundos.
 const PACIENCIA: Duration = Duration::from_secs(12);
 
 struct Servicio {
@@ -176,8 +170,6 @@ impl Servicio {
         Ok(())
     }
 
-    /// Rara vez el motor abre y su ventana no llega a GNOME. La extensión avisa
-    /// en cuanto la tiene: si no lo hizo, se reabre, una sola vez.
     fn vigilar(&self) {
         avisar(PACIENCIA, format!("llego {}", self.turno));
     }
@@ -326,7 +318,6 @@ impl Servicio {
                     self.abrir(&id)?;
                     self.vigilar();
                 }
-                // Un fondo recién abierto quizá no había empezado a sonar.
                 if v == "no" {
                     avisar(Duration::from_secs(3), "callado".into());
                 }
@@ -410,7 +401,6 @@ fn servicio() -> Result<(), String> {
         toca: false,
         baraja: Baraja::default(),
     };
-    // Si la extensión aún no está (al iniciar sesión), ella saludará.
     if extension_viva()
         && let Err(e) = s.atender("hola")
     {
@@ -425,7 +415,6 @@ fn servicio() -> Result<(), String> {
         }
         if linea.trim() == "raton" {
             let _ = conexion.set_read_timeout(None);
-            // Los primeros pudieron llegar pegados al saludo.
             let ya = Cursor::new(lector.buffer().to_vec());
             thread::spawn(move || raton::seguir(BufReader::new(ya.chain(conexion))));
             continue;

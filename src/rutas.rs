@@ -34,7 +34,6 @@ pub fn enchufe() -> PathBuf {
 }
 
 impl Rutas {
-    /// Nunca falla: sin Steam quedan tus imágenes, y `falta` dice qué instalar.
     pub fn buscar() -> Self {
         let casa = casa();
         let steam = [
@@ -46,7 +45,6 @@ impl Rutas {
         .iter()
         .map(|r| casa.join(r));
         let steam: Vec<PathBuf> = steam.filter(|r| r.join("steamapps").is_dir()).collect();
-        // Una biblioteca de Steam puede vivir en otro disco.
         let hallado = steam.iter().find_map(|raiz| {
             let todas = bibliotecas(raiz);
             let con = |r: &str| todas.iter().map(|b| b.join(r)).find(|p| p.exists());
@@ -100,7 +98,6 @@ impl Rutas {
         self.propia.join("motor")
     }
 
-    /// Cada ajuste es un archivo con su nombre; vacío o ausente es el normal.
     pub fn leer(&self, ajuste: &str) -> Option<String> {
         let texto = fs::read_to_string(self.estado.join(ajuste)).ok()?;
         Some(texto.trim().to_owned()).filter(|s| !s.is_empty())
@@ -120,7 +117,6 @@ impl Rutas {
         self.escribir("fondo", id)
     }
 
-    /// Así «cada día» se cumple aunque apagues el equipo todas las noches.
     pub fn puesto_hace(&self) -> Duration {
         fs::metadata(self.estado.join("fondo"))
             .and_then(|m| m.modified())
@@ -178,7 +174,6 @@ fn bibliotecas(raiz: &Path) -> Vec<PathBuf> {
     todas
 }
 
-/// De cada renglón `"path"  "/disco/SteamLibrary"`, la ruta.
 fn rutas_de(vdf: &str) -> Vec<PathBuf> {
     vdf.lines()
         .filter_map(|l| {

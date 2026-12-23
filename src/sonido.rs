@@ -1,9 +1,3 @@
-//! La puerta de sonido: un servidor de audio aparte, solo para el fondo.
-//!
-//! Por ella el motor suena y oye lo que sale por tus parlantes (para bailar con
-//! la música). Si pide el micrófono recibe los parlantes, y no puede cambiar tu
-//! salida ni tocar el volumen de otras apps.
-
 use std::{
     fs,
     os::unix::net::UnixStream,
@@ -29,7 +23,6 @@ fn reglas(enchufe: &Path, suena: bool) -> String {
         .replace("@MUDO@", if suena { "" } else { "block-playback-stream" })
 }
 
-/// Lo que el fondo tiene sonando, según `pw-dump`. El nombre lo pone la puerta.
 fn salidas(json: &[u8]) -> Vec<u64> {
     let Ok(todo) = serde_json::from_slice::<serde_json::Value>(json) else { return Vec::new() };
     let nuestra = |o: &&serde_json::Value| {
@@ -39,7 +32,6 @@ fn salidas(json: &[u8]) -> Vec<u64> {
     todo.as_array().into_iter().flatten().filter(nuestra).filter_map(|o| o["id"].as_u64()).collect()
 }
 
-/// Lo que `PipeWire` tiene ahora. Con límite: atascado, dejaría esperando a todos.
 fn pipewire() -> Vec<u8> {
     Command::new("timeout")
         .args(["1", "pw-dump"])
@@ -52,7 +44,6 @@ fn pipewire() -> Vec<u8> {
 /// Que alguien reparta el sonido: sin eso, quien quiere sonar se queda esperando
 /// y nunca abre su ventana. Al iniciar sesión puede tardar un poco.
 fn hay_quien_reparta() -> bool {
-    // Sin `pw-dump` no hay cómo saberlo; queda el reintento mudo.
     if !Command::new("pw-dump").arg("--version").stdout(Stdio::null()).status().is_ok_and(|s| s.success()) {
         return true;
     }
@@ -77,7 +68,6 @@ fn reparte(json: &[u8]) -> bool {
 }
 
 impl Puerta {
-    /// Sin ella el fondo se ve igual, solo que mudo: por eso no es un error.
     pub fn abrir(r: &Rutas, suena: bool) -> Option<Self> {
         if !hay_quien_reparta() {
             eprintln!("skene: el audio del sistema no responde; el fondo va mudo");
@@ -107,13 +97,11 @@ impl Puerta {
         None
     }
 
-    /// Calla o devuelve el sonido sin reabrir nada. `false` si no se pudo.
-    ///
     /// Con `softMute`, que es solo de ahora: el mudo normal lo recordaría
     /// `WirePlumber` y el próximo fondo saldría callado aunque ya no lo quieras.
     pub fn sonar(&self, si: bool) -> bool {
         if !self.suena {
-            return !si; // nació muda: para sonar hay que abrir otra
+            return !si;
         }
         let orden = format!("{{ softMute = {} }}", !si);
         salidas(&pipewire()).iter().all(|id| {
