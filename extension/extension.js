@@ -132,6 +132,7 @@ export default class Skene extends Extension {
         this._oir(global.window_manager, 'map', () => this._pensar());
         this._oir(global.window_manager, 'destroy', () => this._pensar());
         this._oir(global.workspace_manager, 'active-workspace-changed', () => this._pensar());
+        this._oir(global.workspace_manager, 'showing-desktop-changed', () => this._pensar());
         this._oir(Main.overview, 'showing', () => this._pensar());
         this._oir(Main.overview, 'hidden', () => this._pensar());
         this._oir(Main.sessionMode, 'updated', () => this._pensar());
@@ -530,7 +531,7 @@ export default class Skene extends Extension {
     // los íconos (DING) viven en una maximizada y transparente.
     _ventanas() {
         return global.workspace_manager.get_active_workspace().list_windows()
-            .filter(v => v !== this._ventana && !v.minimized &&
+            .filter(v => v !== this._ventana && !v.minimized && v.showing_on_its_workspace() &&
                 v.get_window_type() !== Meta.WindowType.DESKTOP);
     }
 
