@@ -112,7 +112,7 @@ mod pruebas {
     #[test]
     fn la_baraja_no_repite_ni_saca_lo_que_no_se_puede_poner() {
         let f = |id: &str, tipo| Fondo {
-            id: id.into(), titulo: format!("T{id}"), tipo, vista: None, archivo: None,
+            id: id.into(), titulo: format!("T{id}"), tipo, vista: None, archivo: None, ajustes: 0,
         };
         let v = [f("1", Tipo::Escena), f("2", Tipo::Video), f("3", Tipo::Escena), f("4", Tipo::Web)];
         let mut b = Baraja::default();

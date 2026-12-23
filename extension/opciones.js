@@ -7,11 +7,11 @@ const PLAZOS = [['', 'Nunca'], ['15m', '15 min'], ['30m', '30 min'],
     ['1h', '1 hora'], ['3h', '3 horas'], ['1d', '1 día']];
 
 // Sirve en todos los GNOME: St.BoxLayout cambió `vertical` por `orientation`.
-const caja = (orientation, spacing, props = {}) => new St.Widget({
+export const caja = (orientation, spacing, props = {}) => new St.Widget({
     layout_manager: new Clutter.BoxLayout({orientation, spacing}), ...props});
 const {HORIZONTAL, VERTICAL} = Clutter.Orientation;
 
-function boton(texto, icono, accion, estilo = 'skene-boton') {
+export function boton(texto, icono, accion, estilo = 'skene-boton') {
     const b = new St.Button({style_class: estilo, can_focus: true, reactive: true,
         track_hover: true, accessible_name: texto});
     const dentro = caja(HORIZONTAL, 8);
@@ -70,6 +70,10 @@ export class Opciones {
         this._oyentes.add(pintar);
         actor.connect('destroy', () => this._oyentes.delete(pintar));
         pintar();
+    }
+
+    get enPausa() {
+        return this._hay?.pausa === 'si';
     }
 
     get _suena() {

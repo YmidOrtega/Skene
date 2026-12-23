@@ -10,8 +10,9 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {Iris} from './iris.js';
 import {Laboratorio} from './miniatura.js';
-import {Opciones} from './opciones.js';
+import {Opciones, boton} from './opciones.js';
 import {pedir} from './servicio.js';
+import {Taller} from './taller.js';
 import {Recorte, negado, pintarBytes} from './versiones.js';
 
 export const ATAJO = '<Super><Shift>w';
@@ -125,10 +126,17 @@ export class Carrusel {
         this._letrero.add_constraint(new Clutter.AlignConstraint({
             source: capa, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
         capa.add_child(this._letrero);
+        this._pildora = boton('Personalizar  ·  E', 'document-edit-symbolic', () => this._afinar(), 'skene-asa');
+        this._pildora.y = this._letrero.y + 40;
+        this._pildora.add_constraint(new Clutter.AlignConstraint({
+            source: capa, align_axis: Clutter.AlignAxis.X_AXIS, factor: 0.5}));
+        this._pildora.hide();
+        capa.add_child(this._pildora);
 
         capa.connect('key-press-event', (_a, e) => this._tecla(e));
         capa.connect('button-press-event', (_a, e) => {
-            if (this._iris.toca(e))
+            if (this._taller || this._iris.toca(e) ||
+                this._pildora.contains(global.stage.get_event_actor(e)))
                 return Clutter.EVENT_PROPAGATE;
             this.cerrar();
             return Clutter.EVENT_STOP;
@@ -164,8 +172,8 @@ export class Carrusel {
         this._tarjetas.forEach(t => t.destroy());
         this._tarjetas.clear();
         this._items = filas.filter(f => f).map(f => {
-            const [id, ruta, titulo] = f.split('\t');
-            return {id, ruta, titulo};
+            const [id, ruta, titulo, ajustes] = f.split('\t');
+            return {id, ruta, titulo, ajustes: Number(ajustes)};
         });
         this._ubicar(puesto);
         this._laboratorio.adelantar(this._items.map(t => t.ruta), ...this._medida());
@@ -188,6 +196,7 @@ export class Carrusel {
         const capa = this._capa;
         if (!capa)
             return;
+        this._volver();
         this._iris.destroy();
         this._iris = null;
         this._opciones.destroy();
@@ -369,11 +378,12 @@ export class Carrusel {
     _titular() {
         const n = this._items.length;
         this._letrero.text = n ? this._items[this._indice].titulo : this._aviso ?? '';
+        this._pildora.visible = !!this._items[this._indice]?.ajustes;
         this._iris.mostrar(this._indice, n, !!this._items[this._indice]?.id, this._letrero.text);
     }
 
     _rueda(evento) {
-        if (this._iris.ampliado)
+        if (this._taller || this._iris.ampliado)
             return Clutter.EVENT_STOP;
         const D = Clutter.ScrollDirection;
         const paso = {[D.UP]: -1, [D.LEFT]: -1, [D.DOWN]: 1, [D.RIGHT]: 1}[evento.get_scroll_direction()];
@@ -383,6 +393,10 @@ export class Carrusel {
     }
 
     _tecla(evento) {
+        if (this._taller) {
+            this._taller.tecla(evento);
+            return Clutter.EVENT_STOP;
+        }
         const tecla = evento.get_key_symbol();
         const saltos = {
             [Clutter.KEY_Left]: -1, [Clutter.KEY_Right]: 1,
@@ -404,6 +418,8 @@ export class Carrusel {
             }[tecla];
             if (rumbo !== undefined)
                 this._iris.mover(rumbo);
+        } else if (tecla === Clutter.KEY_e || tecla === Clutter.KEY_E) {
+            this._afinar();
         } else if (tecla in saltos) {
             this._enfocar(this._indice + saltos[tecla]);
         } else if (tecla === Clutter.KEY_Return || tecla === Clutter.KEY_KP_Enter) {
@@ -412,6 +428,37 @@ export class Carrusel {
             this.cerrar();
         }
         return Clutter.EVENT_STOP;
+    }
+
+    get afinando() {
+        return !!this._taller;
+    }
+
+    _afinar() {
+        const item = this._items[this._indice];
+        if (!item?.ajustes || this._taller || this._eligiendo)
+            return;
+        this._taller = new Taller(this._capa, item, {
+            colgar: capa => this._skene.colgar(capa),
+            volver: () => {
+                this._volver();
+                this._tarjetas.get(this._indice)?.grab_key_focus();
+            },
+        }, this._opciones.enPausa && item.id === this._puesto);
+        // Después de pedir sus ajustes: el servicio atiende en orden y abrir tarda.
+        if (item.id !== this._puesto) {
+            this._puesto = item.id;
+            this._ordenar(`pon ${item.id}`);
+        }
+        this._skene.pensar();
+    }
+
+    _volver() {
+        if (!this._taller)
+            return;
+        this._taller.destroy();
+        this._taller = null;
+        this._skene.pensar();
     }
 
     async _elegir() {

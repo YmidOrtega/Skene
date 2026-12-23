@@ -11,6 +11,7 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::{
+    ajustes::{self, Cambios},
     biblioteca::{Fondo, Tipo},
     rutas::{APP, Rutas},
     sonido::Puerta,
@@ -200,37 +201,71 @@ fn estrenar(r: &Rutas) -> Result<(), String> {
     Ok(())
 }
 
-fn escena(r: &Rutas, id: &str, puerta: Option<&Puerta>) -> Result<Command, String> {
+/// Wine escapa las comillas de sus argumentos y el motor recibiría un JSON roto; desde
+/// un `.bat` le llega intacto. La entrada solo avisa de que hay uno nuevo.
+const MANDO: &str = r#"exec 3<&0; proton=$1; shift
+while read -r _ <&3; do
+    while read -r -t 0.02 _ <&3; do :; done
+    "$proton" runinprefix cmd /c '..\ajuste.bat'
+done &
+"$proton" run "$@" &
+wait $!"#;
+
+fn guion(r: &Rutas, cambios: &Cambios) -> std::io::Result<()> {
+    let texto = format!(
+        "@wallpaper64.exe -control applyProperties -location {VENTANA} -properties RAW~({})~END\r\n",
+        ajustes::texto(cambios)
+    );
+    let nuevo = r.propia.join("ajuste.nuevo");
+    fs::write(&nuevo, texto)?;
+    fs::rename(nuevo, r.propia.join("ajuste.bat"))
+}
+
+fn escena(
+    r: &Rutas,
+    id: &str,
+    puerta: Option<&Puerta>,
+    cambiado: Option<&str>,
+) -> Result<Command, String> {
     preparar(r)?;
     estrenar(r)?;
     let (ancho, alto) = pantalla();
     let mut c = caja_proton(r, puerta);
-    c.arg("--").arg(r.proton.join("proton")).arg("run").arg(r.motor().join("wallpaper64.exe"));
-    c.args(["-control", "openWallpaper", "-file"]);
-    c.arg(a_windows(&r.taller.join(id).join("project.json")));
-    c.args(["-playInWindow", VENTANA, "-borderless"]);
+    let proyecto = r.taller.join(id).join("project.json");
+    if let Some(mio) = cambiado {
+        let copia = r.propia.join("project.json");
+        fs::write(&copia, mio).map_err(|e| format!("no pude escribir los ajustes: {e}"))?;
+        c.arg("--ro-bind").arg(copia).arg(&proyecto);
+    }
+    c.args(["--", "bash", "-c", MANDO, "skene"]).arg(r.proton.join("proton"));
+    c.arg(r.motor().join("wallpaper64.exe")).args(["-control", "openWallpaper", "-file"]);
+    c.arg(a_windows(&proyecto)).args(["-playInWindow", VENTANA, "-borderless"]);
     c.args(["-width", &ancho.to_string(), "-height", &alto.to_string()]);
-    c.stdin(Stdio::null());
     Ok(c)
 }
 
 pub struct Motor {
     hijo: Child,
+    video: bool,
+    listo: bool,
+    debe: bool,
+    tocados: Cambios,
     puerta: Option<Puerta>,
 }
 
 impl Motor {
-    pub fn abrir(r: &Rutas, fondo: &Fondo, audio: bool) -> Result<Self, String> {
+    pub fn abrir(
+        r: &Rutas,
+        fondo: &Fondo,
+        audio: bool,
+        cambiado: Option<&str>,
+    ) -> Result<Self, String> {
         let puerta = (audio && (r.suena() || fondo.tipo == Tipo::Escena))
             .then(|| Puerta::abrir(r, r.suena()))
             .flatten();
         let mut c = match (&fondo.tipo, &fondo.archivo) {
-            (Tipo::Escena, _) => escena(r, &fondo.id, puerta.as_ref())?,
-            (Tipo::Video, Some(archivo)) => {
-                let mut c = caja_video(r, archivo, puerta.as_ref());
-                c.stdin(Stdio::piped());
-                c
-            }
+            (Tipo::Escena, _) => escena(r, &fondo.id, puerta.as_ref(), cambiado)?,
+            (Tipo::Video, Some(archivo)) => caja_video(r, archivo, puerta.as_ref()),
             (Tipo::Video, None) => return Err(format!("a «{}» le falta su video", fondo.titulo)),
             (Tipo::Web, _) => {
                 return Err(format!(
@@ -244,9 +279,16 @@ impl Motor {
         let registro = fs::File::create(r.propia.join("motor.log"))
             .map_err(|e| format!("no pude abrir el registro: {e}"))?;
         let copia = registro.try_clone().map_err(|e| e.to_string())?;
-        c.stdout(registro).stderr(copia);
+        c.stdin(Stdio::piped()).stdout(registro).stderr(copia);
         let hijo = c.spawn().map_err(|e| format!("no pude abrir la caja (bwrap): {e}"))?;
-        Ok(Self { hijo, puerta })
+        Ok(Self {
+            hijo,
+            video: fondo.tipo == Tipo::Video,
+            listo: false,
+            debe: false,
+            tocados: Cambios::new(),
+            puerta,
+        })
     }
 
     pub fn sonar(&self, si: bool) -> bool {
@@ -257,9 +299,26 @@ impl Motor {
         matches!(self.hijo.try_wait(), Ok(None))
     }
 
-    /// Quieto gasta cero CPU y conserva su último cuadro. Al video, el único con
-    /// entrada, primero se le pide la pausa: congelado en marcha, luego correría
-    /// para alcanzar todo el tiempo perdido.
+    /// Cada orden repite todo lo tocado desde que abrió: de varias seguidas basta la
+    /// última. Sin ventana aún, abriría otro motor; congelado, espera a que siga.
+    pub fn ajustar(&mut self, r: &Rutas, cambios: Cambios) -> Result<(), String> {
+        self.tocados.extend(cambios);
+        guion(r, &self.tocados).map_err(|e| format!("no pude escribir los ajustes: {e}"))?;
+        self.debe = true;
+        self.pagar();
+        Ok(())
+    }
+
+    fn pagar(&mut self) {
+        if let (true, false, true, Some(entrada)) =
+            (self.listo, self.video, self.debe, &mut self.hijo.stdin)
+        {
+            self.debe = writeln!(entrada).is_err();
+        }
+    }
+
+    /// Al video primero se le pide la pausa: congelado en marcha, luego correría para
+    /// alcanzar todo el tiempo perdido.
     pub fn aquietar(&mut self, r: &Rutas, si: bool) {
         let congelar = |senal| {
             for p in procesos(r) {
@@ -269,7 +328,7 @@ impl Motor {
         if !si {
             congelar(Signal::CONT);
         }
-        if let Some(entrada) = &mut self.hijo.stdin {
+        if let (true, Some(entrada)) = (self.video, &mut self.hijo.stdin) {
             let _ = writeln!(entrada, "{}", u8::from(!si));
             if si {
                 sleep(Duration::from_millis(150));
@@ -278,6 +337,8 @@ impl Motor {
         if si {
             congelar(Signal::STOP);
         }
+        self.listo = !si;
+        self.pagar();
     }
 
     /// La caja muere con quien la abrió, pero solo desde que alcanza a pedirlo:

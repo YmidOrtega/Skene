@@ -82,16 +82,16 @@ export default class Skene extends Extension {
         }
 
         this._interfaz = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
-        this._oir(this._interfaz, 'changed::enable-animations', () => this._pensar());
+        this._oir(this._interfaz, 'changed::enable-animations', () => this.pensar());
         this._energia = Gio.PowerProfileMonitor.dup_default();
-        this._oir(this._energia, 'notify::power-saver-enabled', () => this._pensar());
+        this._oir(this._energia, 'notify::power-saver-enabled', () => this.pensar());
 
         this._inyecciones = new InjectionManager();
         const yo = this;
         this._inyecciones.overrideMethod(Background.BackgroundManager.prototype,
             '_createBackgroundActor', original => function (...args) {
                 const actor = original.apply(this, args);
-                yo._colgar(actor);
+                yo.colgar(actor);
                 return actor;
             });
         this._inyecciones.overrideMethod(Background.BackgroundManager.prototype,
@@ -108,7 +108,7 @@ export default class Skene extends Extension {
 
         // Mutter da por «pantalla completa» a toda ventana que mide lo mismo que
         // el monitor. Sin esto se esconde la barra y Caffeine no deja dormir.
-        // Como Mutter ya no ve cambios, los anuncia `_pensar`.
+        // Como Mutter ya no ve cambios, los anuncia `pensar`.
         global.display.get_monitor_in_fullscreen = i => this._llenos().has(i);
         this._antes = '';
 
@@ -117,19 +117,19 @@ export default class Skene extends Extension {
             this._seguir(v);
         });
         this._oir(global.display, 'notify::focus-window', () => this._soltarFoco());
-        this._oir(global.display, 'in-fullscreen-changed', () => this._pensar());
-        this._oir(global.window_manager, 'size-changed', () => this._pensar());
-        this._oir(global.window_manager, 'minimize', () => this._pensar());
-        this._oir(global.window_manager, 'unminimize', () => this._pensar());
-        this._oir(global.window_manager, 'map', () => this._pensar());
-        this._oir(global.window_manager, 'destroy', () => this._pensar());
-        this._oir(global.workspace_manager, 'active-workspace-changed', () => this._pensar());
-        this._oir(global.workspace_manager, 'showing-desktop-changed', () => this._pensar());
-        this._oir(Main.overview, 'showing', () => this._pensar());
-        this._oir(Main.overview, 'hidden', () => this._pensar());
-        this._oir(Main.sessionMode, 'updated', () => this._pensar());
+        this._oir(global.display, 'in-fullscreen-changed', () => this.pensar());
+        this._oir(global.window_manager, 'size-changed', () => this.pensar());
+        this._oir(global.window_manager, 'minimize', () => this.pensar());
+        this._oir(global.window_manager, 'unminimize', () => this.pensar());
+        this._oir(global.window_manager, 'map', () => this.pensar());
+        this._oir(global.window_manager, 'destroy', () => this.pensar());
+        this._oir(global.workspace_manager, 'active-workspace-changed', () => this.pensar());
+        this._oir(global.workspace_manager, 'showing-desktop-changed', () => this.pensar());
+        this._oir(Main.overview, 'showing', () => this.pensar());
+        this._oir(Main.overview, 'hidden', () => this.pensar());
+        this._oir(Main.sessionMode, 'updated', () => this.pensar());
         if (Main.screenShield)
-            this._oir(Main.screenShield, 'active-changed', () => this._pensar());
+            this._oir(Main.screenShield, 'active-changed', () => this.pensar());
         this._oir(Main.layoutManager, 'monitors-changed', () => {
             this._soltarFotos();
             this._acomodar();
@@ -225,8 +225,8 @@ export default class Skene extends Extension {
 
     _seguir(v) {
         this._seguidas.set(v, [
-            v.connect('size-changed', () => this._pensar()),
-            v.connect('position-changed', () => this._pensar()),
+            v.connect('size-changed', () => this.pensar()),
+            v.connect('position-changed', () => this.pensar()),
             v.connect('unmanaged', () => {
                 this._seguidas.get(v)?.forEach(id => v.disconnect(id));
                 this._seguidas.delete(v);
@@ -289,7 +289,7 @@ export default class Skene extends Extension {
             copia.opacity = 1;
         }
         this._visto = null;
-        this._pensar();
+        this.pensar();
         global.display.emit('in-fullscreen-changed');
         return true;
     }
@@ -424,13 +424,13 @@ export default class Skene extends Extension {
     _vestir(actor) {
         if (actor instanceof Meta.BackgroundActor) {
             if (!actor.get_children().some(a => this._copias.has(a)))
-                this._colgar(actor);
+                this.colgar(actor);
             return;
         }
         actor.get_children().forEach(a => this._vestir(a));
     }
 
-    _colgar(fondo) {
+    colgar(fondo) {
         const telon = new St.Widget({
             style: 'background-color: #000;', opacity: this._tapado ? 255 : 0});
         telon.add_constraint(new Clutter.BindConstraint({
@@ -522,7 +522,7 @@ export default class Skene extends Extension {
         });
     }
 
-    _pensar() {
+    pensar() {
         if (this._relojes.has('pensar'))
             return;
         this._luego('pensar', CALMA_MS, () => {
@@ -541,7 +541,7 @@ export default class Skene extends Extension {
             // Congelado antes de su primer cuadro, se quedaría en negro.
             const falta = this._nacio + ESTRENO_MS - GLib.get_monotonic_time() / 1000;
             if (visto !== '1' && falta > 0) {
-                this._luego('estreno', falta, () => this._pensar());
+                this._luego('estreno', falta, () => this.pensar());
                 return;
             }
             this._visto = visto;
@@ -571,6 +571,8 @@ export default class Skene extends Extension {
     }
 
     _comoSeVe() {
+        if (this._carrusel.afinando && !Main.sessionMode.isLocked)
+            return '1';
         if (!this._seVe())
             return this._llenos().size ? 'lleno' : '0';
         const calma = !this._interfaz.get_boolean('enable-animations') ||

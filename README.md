@@ -18,6 +18,8 @@ In Greek theatre, the *skené* stood behind the actors: it was where the scenery
 - **It plays and dances, but cannot hear you.** It has its own audio door: it hears what your speakers play, and
   if it asks for the microphone it gets that same sound.
 - **It follows the mouse** while you cross the desktop.
+- **Its own settings, over the real thing.** Many scenes bring controls: colours, particles, a clock. Move one and the
+  wallpaper changes behind the panel as you do. Steam's copy is never touched.
 - **It changes behind your back.** Set a timer and the next wallpaper waits until a window covers the desktop: you
   come back to a new one and never see the switch. If you keep looking, it gives you five more minutes. It never
   spends one you have not seen, nor interrupts a full screen.
@@ -89,6 +91,10 @@ Iris, the eye above the carousel, goes into orbit when the selection changes; dr
 hand. **Click it, or the word under it, for the options** (or press F2): change on a timer, sound, pause, another at
 random. The speaker beside it silences the wallpaper at once, and so does the M key.
 
+When a wallpaper brings settings, **Personalizar** (customise) appears under its title; E opens it too. Up and down move,
+left and right change, Delete puts one back as its author left it. Each wallpaper remembers yours. Settings that ask
+for a file of yours are left out: the engine cannot see your files.
+
 Your own pictures share the row with the animated ones. The pictures folder, the shortcut and the words that filter
 the timer are one step further, in the Extensions app. With animations turned off or power saver on, wallpapers and
 Iris hold still.
@@ -155,6 +161,7 @@ settings and fake speakers and microphone, and runs the real engine in it:
 | `carrusel.sh` | The carousel, with a virtual keyboard |
 | `iris.sh` | Opening, changing selection, pointer gestures and reduced motion |
 | `opciones.sh` | Every option in Iris, with mouse and keyboard, measuring the silence |
+| `taller.sh` | A scene's settings: live, remembered and back to the author's |
 | `sentidos.sh` | Sound, music and mouse (needs a `ritmo.wav` with noise) |
 | `mosaico.sh` | Freezing under tiled windows |
 | `telon.sh` | Your GNOME picture never showing through |

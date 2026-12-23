@@ -104,8 +104,9 @@ impl Rutas {
     }
 
     pub fn escribir(&self, ajuste: &str, valor: &str) -> Result<(), String> {
-        fs::create_dir_all(&self.estado)
-            .and_then(|()| fs::write(self.estado.join(ajuste), valor))
+        let ruta = self.estado.join(ajuste);
+        fs::create_dir_all(ruta.parent().unwrap_or(&self.estado))
+            .and_then(|()| fs::write(ruta, valor))
             .map_err(|e| format!("no pude guardar «{ajuste}»: {e}"))
     }
 

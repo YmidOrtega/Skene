@@ -1,3 +1,4 @@
+mod ajustes;
 mod biblioteca;
 mod motor;
 mod raton;
@@ -14,8 +15,10 @@ use std::{
     time::Duration,
 };
 
+use ajustes::Cambios;
 use motor::Motor;
 use rutas::{Rutas, enchufe};
+use serde_json::Value;
 use turno::{Baraja, Rota, Vista};
 
 const AYUDA: &str = "\
@@ -161,12 +164,59 @@ impl Servicio {
         let fondo = biblioteca::uno(&self.rutas.taller.join(id))
             .ok_or_else(|| format!("ya no tienes el fondo {id}"))?;
         self.cerrar();
-        self.motor = Some((id.to_owned(), Motor::abrir(&self.rutas, &fondo, audio)?));
+        let cambiado = self
+            .ajustes_de(id)
+            .ok()
+            .filter(|(_, c)| !c.is_empty())
+            .map(|(p, c)| ajustes::puestos(p, c).to_string());
+        self.motor = Some((
+            id.to_owned(),
+            Motor::abrir(&self.rutas, &fondo, audio, cambiado.as_deref())?,
+        ));
         self.vista = Vista::Libre;
         self.pausa = false;
         self.llego = false;
         self.estrenado = false;
         self.turno += 1;
+        Ok(())
+    }
+
+    fn ajustes_de(&self, id: &str) -> Result<(Value, Cambios), String> {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("dime el número del fondo".into());
+        }
+        let proyecto = ajustes::proyecto(&self.rutas.taller.join(id))
+            .ok_or_else(|| format!("ya no tienes el fondo {id}"))?;
+        let guardado = self
+            .rutas
+            .leer(&format!("ajustes/{id}"))
+            .unwrap_or_default();
+        let cambios = ajustes::vigentes(&proyecto, &guardado);
+        Ok((proyecto, cambios))
+    }
+
+    fn cambiar(&mut self, texto: &str) -> Result<(), String> {
+        let (id, resto) = texto.split_once(' ').unwrap_or((texto, ""));
+        let (proyecto, mut cambios) = self.ajustes_de(id)?;
+        let tocados = if resto.is_empty() {
+            ajustes::normales(&proyecto, &std::mem::take(&mut cambios))
+        } else {
+            let (clave, valor) = resto.split_once(' ').ok_or("falta el valor")?;
+            let valor: Value = serde_json::from_str(valor).map_err(|_| "no entiendo ese valor")?;
+            ajustes::cambiar(&proyecto, &mut cambios, clave, valor.clone())?;
+            Cambios::from_iter([(clave.to_owned(), valor)])
+        };
+        let texto = if cambios.is_empty() {
+            String::new()
+        } else {
+            Value::Object(cambios.clone()).to_string()
+        };
+        self.rutas.escribir(&format!("ajustes/{id}"), &texto)?;
+        if let Some((puesto, motor)) = &mut self.motor
+            && puesto == id
+        {
+            motor.ajustar(&self.rutas, tocados)?;
+        }
         Ok(())
     }
 
@@ -349,6 +399,16 @@ impl Servicio {
                     self.rutas.falta().unwrap_or_default(),
                 ));
             }
+            ("propiedades", id) => {
+                let (proyecto, cambios) = self.ajustes_de(id)?;
+                return Ok(ajustes::panel(
+                    &proyecto,
+                    &cambios,
+                    &self.rutas.motor().join("locale/ui_es-es.json"),
+                )
+                .to_string());
+            }
+            ("cambia", texto) => self.cambiar(texto)?,
             ("estado", _) => {
                 let vivo = self.vivo();
                 return Ok(match &self.motor {
